@@ -5102,6 +5102,7 @@ function toggleTorch() { S.torch = S.torch === false; if(BEREZKI)switchHeroLight
 /* прыжок: короткий рывок по направлению движения; ящики, мешки, блоки и барьеры перепрыгиваются */
 function canVaultObject(o) {
   if(o.k==='fence') return !o.material || ['picket','rail'].includes(o.material);
+  if(BEREZKI && o.k==='roomFitting' && o.fitting==='bench' && !o.workbench)return true;
   return o.k==='crate' || o.k==='sand' || o.k==='blocks' || o.k==='bench';
 }
 function energyActive() { return S.flags.energyUntil > S.min; }
@@ -5116,6 +5117,7 @@ function startJump() {
   if(BEREZKI && snowAtBoots(P)>.65){msg('Слишком глубокий снег для прыжка.');return;}
   const ml = Math.hypot(IN.moveX, IN.moveY), a = ml > 0.2 ? Math.atan2(IN.moveY, IN.moveX) : P.ang;
   if(BEREZKI && draggedBody){finishBodyGrip();msg('Оставил тело на земле.');}
+  if(BEREZKI)heroLeap={running:ml>.2};
   P.crouch = 0; P.jumpT = JUMP_T; P.jumpCD = 0.85; P.st -= cost; P.jumpA = a; play(surf(P.x,P.y));
 }
 const JUMP_T = 0.42, JUMP_V = 250, WINTER_JUMP_SPEED = 90;
@@ -5548,6 +5550,7 @@ function updatePlayer(dt) {
       if(ml>.08)moveE(P,mx*WINTER_JUMP_SPEED*airTime,my*WINTER_JUMP_SPEED*airTime);
     }else moveE(P,Math.cos(P.jumpA)*JUMP_V*dt,Math.sin(P.jumpA)*JUMP_V*dt);
     P.step+=dst(ox,oy,P.x,P.y);
+    if(BEREZKI)journeyLeapStep();
     if(!P.jumpT){collide(P);const ground=surf(P.x,P.y);emitFootfall(ground,1.35);play(ground);}
   }
   else if(BEREZKI && bodySearch)tickBodySearch(dt);
@@ -6939,6 +6942,14 @@ function render() {
   let winterIndex=0;
   for (const e of vis) {
     while(winterIndex<winterProps.length && winterProps[winterIndex].depth<(BEREZKI && e===P && S.flags.onLookout?lookout.y+lookout.half+lookout.run+1:e.y))drawAtlasProp(ctx,winterProps[winterIndex++]);
+    // Only the obstacle below the airborne player changes layer.
+    if(BEREZKI && e===P && e.jumpT>0){
+      for(let i=winterIndex;i<winterProps.length;i++){
+        const o=winterProps[i].item;
+        if(o && canVaultObject(o) && e.x+e.r>o.x && e.x-e.r<o.x+o.w && e.y+e.r>o.y && e.y-e.r<o.y+o.h)
+          drawAtlasProp(ctx,winterProps.splice(i--,1)[0]);
+      }
+    }
     while(plantIndex<plants.length && plants[plantIndex].y<e.y)drawPlant(plants[plantIndex++]);
     if (BEREZKI && e===P && !e.alive) { drawWinterFallen(ctx,e,1.6-deathT); continue; }
     if(BEREZKI && e===P && (stairCapture || stairTurn))continue;
@@ -13406,9 +13417,16 @@ function updateHumanMotion(e,g,dx,dy,d,dt,tele){
   const travel=Math.atan2(-g.side,g.forward);
   const hips=walk?clamp(Math.cos(travel)<0?angD(Math.PI,travel):travel,-.84,.84):0;
   g.hips=lerp(g.hips||0,hips,mix);
-  const stride=BEREZKI?winterStepLength(e,running,speed):e.crouch?23:running?44:36;
+  const stride=BEREZKI?winterVisibleStride(e,running,speed):e.crouch?23:running?44:36;
   if(BEREZKI && walk){
     g.powder=snowAtBoots(e);
+    // Both boots were on the ground before the first stride. Even a
+    // short approach can carry snow indoors without an outdoor heel strike.
+    if(g.drive<.02 && !e.jumpT && !(e===P && (S.flags.onLookout || S.flags.stationDeck)) &&
+       !winterFloor(e.x-dx,e.y-dy) && snowUnderFoot(e.x-dx,e.y-dy)){
+      const depth=forestDepth(e.x-dx,e.y-dy);
+      for(const side of [-1,1])loadWinterBoot(e,side,depth);
+    }
     const reach=stride/(e.shoreChild ? .73 : 1)*.5;
     g.stepReach=lerp(g.stepReach??reach,reach,mix);
   }
@@ -13436,27 +13454,16 @@ function updateHumanMotion(e,g,dx,dy,d,dt,tele){
   if(BEREZKI && e===P)updateWinterColdPose(g,dt,walk||tele||fixed||Math.abs(turn)>.12);
   if(BEREZKI && walk && !e.jumpT)snowFromBoot(e,g,g.cycle,advance);
   const tread=BEREZKI && stairContact(e,g,dy,walk,running);
-  if(BEREZKI && g.hardFloor){
-    if(!walk || e.jumpT>0)g.hardFloor=null;
-    else if((g.soleWait-=dt)<=0){
-      const floor=surf(e.x,e.y);
-      if(floor==='winterBoard' || floor==='winterConcrete')winterFloorStep(e,g,floor,running);
-      else g.hardFloor=null;
+  const step=Math.floor(g.cycle/Math.PI);
+  if(BEREZKI && e===P && walk && !P.jumpT){
+    const span=winterStepLength(e,running,speed);
+    const phase=(g.noisePhase||0)+d/span;
+    g.noisePhase=phase%1;
+    if(phase>=1){
+      if(!P.crouch)hearSearchNoise(P,(running?4:2)*T);
+      emitFootfall(surf(P.x,P.y));
     }
   }
-  // Audio has its own phase so shortening the gait on screen cannot speed up the mix.
-  if(BEREZKI && walk && !e.jumpT && !tread){
-    const floor=surf(e.x,e.y);
-    const rate=floor==='winterPowder'?1:.77;
-    const phase=(g.soundPhase||0)+advance/Math.PI*rate;
-    g.soundPhase=phase%1;
-    if(phase>=1 && floor!=='winterBoard' && floor!=='winterConcrete'){
-      if(e===P)play(floor,undefined,undefined,e.crouch?.36:running?1.3:1,e);
-      else if(dE(e,P)<380)play(floor,e.x,e.y,winterStepGain(e));
-    }
-  }else if(BEREZKI)g.soundPhase=0;
-  const step=Math.floor(g.cycle/Math.PI);
-  if(BEREZKI && e===P && walk && step!==old && !P.crouch && !tele && !P.jumpT)hearSearchNoise(P,(running?4:2)*T);
   if(!walk || e.jumpT>0 || step===old)return;
   for(let n=BEREZKI?old+1:step;n<=step;n++){
     const side=n%2?-1:1;
@@ -13474,7 +13481,7 @@ function updateHumanMotion(e,g,dx,dy,d,dt,tele){
     if(BEREZKI && swampAt(point.x,point.y))marshContact(e,point,n);
     if(livingZone && (e===P || inhabited && dE(e,P)<320))leaveBootMark(e,point);
     if(e===P){
-      const surface=surf(point.x,point.y);emitFootfall(surface);
+      const surface=surf(point.x,point.y);if(!BEREZKI)emitFootfall(surface);
       if(BEREZKI){if(!tread)winterContactSound(e,g,surface,running);}
       else play(surface,undefined,undefined,e.crouch?.36:running?1.3:1,point);
       if(surface==='stepWood' && loftAt(e) && step%4===1)play('creak');
@@ -13544,7 +13551,8 @@ function paintMotionHuman(target,e,opacity){
   const door=playerGear && freeToEquip?winterDoorPose():null;
   const wrist=playerGear && freeToEquip && !e.knifeSwing && !e.reload && !e.shotFlash?winterWristLift():0;
   const relaxed=BEREZKI && freeToEquip && !door && !wrist && !e.tgt && !e.reload && !e.jumpT && !e.knifeSwing && !e.shotFlash;
-  const action=playerGear && relaxed?heroActionPose():null;
+  const journey=playerGear && freeToEquip && !door && !wrist && !heroMove?journeyPose(g):null;
+  const action=journey || (playerGear && relaxed?heroActionPose():null);
   const acting=action && action.kind!=='pain';
   const balance=relaxed && !acting?footingPose(e,g):null;
   const personal=relaxed && !acting && !gesture?personalPose(e):null;
@@ -13641,6 +13649,7 @@ function paintMotionHuman(target,e,opacity){
        !care && !landing && !personal && !gesture && !shore && !shared && !e.iceGliding){
       pinWinterSole(e,g,foot,weightShift-2*corner,sway);
     }
+    if(journey)journeyBoot(journey,foot,sign);
     const spread=sign*(4.6+low);
     if(BEREZKI)drawWinterLeg(target,art,index,sign,foot,care?(g.low||0):low,buried);
     else motionSegment(target,art['leg_'+index],spread,.8,foot[0],foot[1],6+low*.6,7*buried);
@@ -13719,7 +13728,7 @@ function paintMotionHuman(target,e,opacity){
     if(fishing)[hx,hy]=sign<0?fishing.left:fishing.right;
     if(gesture && !fishing)[hx,hy]=gestureHand(gesture,sign,hx,hy);
     const sharedGrip=shared?.hands?.[sign>0?1:0] && !roadGrip;
-    if(sharedGrip)[hx,hy]=sharedHand(shared,sign,hx,hy);
+    if(sharedGrip)[hx,hy]=sharedHand(journey?.grip && sign>0?{...shared,k:journey.grip}:shared,sign,hx,hy);
     if(brush && sign===brush.side){
       hx=lerp(hx,sign*(5+10*brush.sweep),brush.lift);
       hy=lerp(hy,-4+6*brush.sweep,brush.lift);
@@ -13749,7 +13758,7 @@ function paintMotionHuman(target,e,opacity){
   }
   target.save();target.translate(0,lean+breath+.85*tuck);target.rotate(torsoTurn);
   if(BEREZKI)target.scale(torsoWidth*.95,.91-.045*tuck-low*.12-bendDepth*.13);
-  const rollY=(g.rollY||0)+(road?.roll||0);
+  const rollY=(journey?.roll||0)+(g.rollY||0)+(road?.roll||0);
   const packShift=(g.pack||0)*1.3;
   if(!BEREZKI && Math.abs(packShift)>.08 && (rigSkin(e)==='loner'||rigSkin(e)==='zarya')){
     const shoulder=art.core.height*.31;
@@ -18503,7 +18512,7 @@ function winterConsume(id){
   if(id==='bandage')S.bleed=0;
   if(id==='medkit' || id==='bandage'){startSelfCare(id);return true;}
   if(id==='tea'||id==='coffee')S.flags.warmth=Math.min(100,S.flags.warmth+(id==='tea'?30:20));
-  play(FOOD[id]?'eat':'pick');return true;
+  journeyMeal(id);play(FOOD[id]?'eat':'pick');return true;
 }
 function winterShelter(e,room=winterFloor(e.x,e.y)){
   if(!room)return null;
@@ -18773,7 +18782,7 @@ function winterPackVitals(){
   if (panel.packReceipt) {
     const receipt=el('div','pack-use-result',panel.packReceipt);
     receipt.setAttribute('role','status');
-    if(selfCare || heroMove?.kind==='drop'){
+    if(selfCare || heroMove?.kind==='meal' || heroMove?.kind==='drop'){
       const preview=winterCanvas(124,110);preview.className='pack-care-preview';
       preview.setAttribute('aria-hidden','true');receipt.prepend(preview);panel.carePreview=preview;
     }else panel.carePreview=null;
@@ -19254,6 +19263,7 @@ function settlementParley(n){
       }
       delete o.disturbance;delete o.alarmReply;
     }
+    if(!current.intercom)journeyHands(e);
     winterBulletin('Огонь прекращён',destination+'. Дойди со свободными руками и поговори об условиях.','job');
     dialog({...cardOf(e),att:'переговоры'},[n.intercom?'Слышу тебя. Иди ко мне без оружия. '+destination+'.':chief===e?'Руки вижу. Теперь поговорим.':'Оружие оставь убранным. Тебя выслушает '+destination+'. Я рядом.'],()=>[{t:'Понял',close:1}],'dialog',e);
     save(true);return;
@@ -20749,13 +20759,13 @@ function updatePackCare(dt){
   const canvas=panel?.carePreview;
   if(!canvas)return;
   const dropping=heroMove?.kind==='drop';
-  if(!selfCare && !dropping){canvas.remove();panel.carePreview=null;return;}
+  if(!selfCare && !dropping && heroMove?.kind!=='meal'){canvas.remove();panel.carePreview=null;return;}
   const g=canvas.getContext('2d');
   g.clearRect(0,0,canvas.width,canvas.height);
   g.save();g.translate(canvas.width/2,canvas.height*(dropping?.31:.46));
   const size=dropping?1.95:2.65;g.scale(size,size);
   if(dropping)g.rotate(-heroActionPose().turn);
-  g.rotate(Math.PI/2-P.ang);g.translate(-P.x,-P.y);paintMotionHuman(g,P,1);g.restore();
+  g.rotate(Math.PI/2-P.ang);g.translate(-P.x,-P.y);if(P.sit)paintRestingResident(g,P,1);else paintMotionHuman(g,P,1);g.restore();
 }
 
 // Screen-space gestures sampled from the existing reload clock. Drawing never moves ammunition.
@@ -23304,7 +23314,7 @@ function useStairLanding(from,to){
   if(!IN.touch)landingPointer=[IN.mx,IN.my];
   // Avoid treating the first real movement after arrival as a teleport.
   const g=GAIT.get(P);
-  if(g){g.x=x;g.y=y;g.angle=P.ang;g.stair=g.glide=g.hardFloor=null;g.drive=g.moveT=g.soundPhase=0;}
+  if(g){g.x=x;g.y=y;g.angle=P.ang;g.stair=g.glide=null;g.drive=g.moveT=g.noisePhase=0;}
   G.near=null;msg(to.room.name,'say');
 }
 function landingMouseIdle(){
@@ -23358,10 +23368,10 @@ function stairContact(e,g,dy,walk,running){
   if(z<-.5 || z>=flatStairCount-.5 || Math.abs(e.x-f.x)>.75*T)return false;
   const dir=Math.sign(dy),at=v=>Math.floor(v*dir+flatStance+1e-7);
   const n=at(z),index=n*dir;
-  g.hardFloor=null;
+  const skip=g.stair.skip||1;
   // At sprint speeds keep only audible weight-bearing contacts, never queue
   // sounds behind the feet. No change to simulation noise or hearing.
-  if(n>at(z-dy/step) && index>=0 && index<flatStairCount && G7.vt-(g.treadTime??-1)>=.125){
+  if(index%skip===0 && n>at(z-dy/step) && index>=0 && index<flatStairCount && G7.vt-(g.treadTime??-1)>=.125){
     g.treadTime=G7.vt;
     const weight=(index%2?.72:.89)*(running?1.15:1);
     if(e===P)play('winterConcrete',undefined,undefined,weight*(e.crouch?.36:1));
@@ -24650,12 +24660,6 @@ function winterSurface(x,y){
 // Small corrective steps still move the boots and leave prints. Start floor
 // audio on first contact, then let the weight-bearing steps keep an even beat.
 function winterContactSound(e,g,surface,running){
-  if(surface!=='winterBoard' && surface!=='winterConcrete'){g.hardFloor=null;return;}
-  if(!g.hardFloor){g.soleWait=0;winterFloorStep(e,g,surface,running);}
-  g.hardFloor=surface;
-}
-function winterFloorStep(e,g,surface,running){
-  g.soleWait=Math.max(-.05,g.soleWait)+(e.crouch?.60:running?.31:.49)/.77;
   if(e===P)play(surface,undefined,undefined,e.crouch?.36:running?1.3:1);
   else if(dE(e,P)<380)play(surface,e.x,e.y,winterStepGain(e));
 }
@@ -25084,6 +25088,49 @@ function drawResidence(h,i){
 // Raised scenery lives on the actor depth list. Ground plans and collision keep
 // the original footprints while the camera sees the sides of rails and posts.
 const raisedScenery=[];
+// Shadow belongs to the footprint, even when the top shifts with the camera.
+const flatFurnitureArt=new WeakMap();
+function flatFittingArt(o){
+  let art=flatFurnitureArt.get(o);
+  if(art)return art;
+  const bed=o.fitting==='bedroll',wood=o.fitting==='cupboard';
+  const w=o.w-2,h=o.h-2;
+  const shade=winterCanvas(w+32,h+32),s=shade.getContext('2d');
+  s.fillStyle='#211b19';s.shadowColor=bed?'#171515a6':'#171515ce';
+  s.shadowBlur=bed?4:7;s.shadowOffsetX=bed?2:4;s.shadowOffsetY=bed?2:5;
+  s.beginPath();s.roundRect(16,16,w,h,bed?3:1);s.fill();
+  s.shadowBlur=2;s.shadowOffsetX=1;s.shadowOffsetY=1;s.fill();
+  const top=winterCanvas(w*3,h*3),g=top.getContext('2d'),im=ART.images.roomFittings;
+  g.scale(3,3);
+  if(bed){
+    g.translate(w/2,h/2);g.rotate(o.angle);
+    g.beginPath();g.roundRect(-11.5,-22,23,44,2.8);g.clip();
+    g.fillStyle='#978975';g.fillRect(-12,-22,24,44);
+    g.drawImage(im,151,100,45,87,-11,-22,22,44);
+    // Light pillow at the head; retain the photographed folds and folded foot.
+    g.drawImage(im,154,101,38,18,-9,-21,18,9);
+    const pillow=g.createLinearGradient(0,-21,0,-11);
+    pillow.addColorStop(0,'#dccdb88f');pillow.addColorStop(.65,'#dbccb174');pillow.addColorStop(1,'#32292392');
+    g.fillStyle=pillow;g.beginPath();g.roundRect(-9,-21,18,10,2.3);g.fill();
+    const bay=Math.round((o.x+o.w/2)/T/5)%3;
+    g.fillStyle=['#61767864','#8c604866','#696b4966'][bay];g.fillRect(-11,-10,22,21);
+    for(const [x,y,a,b] of [[-11,-10,10,-9],[-11,-5,-1,-3],[10,0,2,4],[-11,7,-3,5]]){
+      for(const k of [1,0]){
+        g.beginPath();g.moveTo(x,y+k);g.quadraticCurveTo(x*.55,y+k+2,a,b+k);
+        g.lineWidth=k?1.4:.95;g.strokeStyle=k?'#2a231f4a':'#ded2af4a';g.stroke();
+      }
+    }
+    const roll=g.createLinearGradient(-11,0,11,0);
+    for(const [k,c] of [[0,'#322e2880'],[.15,'#e5d6ba33'],[.6,'#ddd0aa00'],[1,'#251e19a0']])roll.addColorStop(k,c);
+    g.fillStyle=roll;g.fillRect(-12,-22,24,44);
+  }else{
+    g.drawImage(im,...(wood?[41,201,29,74]:[250,6,78,46]),0,0,w,h);
+    g.fillStyle=wood?'#a46e3645':'#75838745';g.fillRect(0,0,w,h);
+    beam(g,.5,.5,w-.5,.5,1,'#cdb895ae');beam(g,.5,.5,.5,h,.8,'#dac4a38c');
+    beam(g,0,h-.65,w,h-.65,1.3,'#352920bb');
+  }
+  art={top,shade};flatFurnitureArt.set(o,art);return art;
+}
 const fittingHeight={bench:9,rack:40,cabinet:32,desk:12,stove:22,bedroll:3,supper:13,
   pallet:4,cupboard:42,files:10,stool:8,sack:9};
 const fencePanels=new Map();
@@ -25137,7 +25184,7 @@ function buildRaisedScenery(){
     // Keep the standing actor's head and shoulders in front at contact.
     const low=['bench','supper','desk','stool','pallet','bedroll','files'].includes(o.fitting);
     if(o.stairEdge)continue; // stairwellFloor projects the railing over this collision strip.
-    const height=o.k==='waterMain'?18:o.k==='crate'?14:o.k==='partition'?43:fittingHeight[o.fitting]||28;
+    const height=typeof o.home==='string' && o.home.startsWith('flat-living') && o.fitting==='bedroll'?6:o.k==='waterMain'?18:o.k==='crate'?14:o.k==='partition'?43:fittingHeight[o.fitting]||28;
     raisedScenery.push({item:o,x,y,depth:o.k==='waterMain'?y-18:low?o.y-16:y+o.h*.24,radius:Math.max(o.w,o.h)/2+height,height});
   }
   raisedScenery.sort((a,b)=>a.depth-b.depth);
@@ -25211,8 +25258,11 @@ function paintRaisedScenery(g,p,mapView){
   // from the same interior material as the original raster top.
   const x=o.x+1,y=o.y+1,w=o.w-2,h=o.h-2;
   g.save();
+  const flat=typeof o.home==='string' && o.home.startsWith('flat-living') && ['bedroll','cupboard','cabinet'].includes(o.fitting)
+    ?flatFittingArt(o):null;
   if(SHADOWS){
-    if(o.fitting==='bench'){
+    if(flat)g.drawImage(flat.shade,x-16,y-16);
+    else if(o.fitting==='bench'){
       g.save();g.globalAlpha*=.55;
       g.drawImage(shadowStamp,x-4,y-3,w+12,h+12);
       for(const u of [.13,.87])for(const v of [.2,.8])
@@ -25234,6 +25284,10 @@ function paintRaisedScenery(g,p,mapView){
   }else if(o.fitting!=='sack' && o.fitting!=='rack'){
     const edge=dx<0?x+w:x;
     side(edge,y,edge,y+h,'#655d50');side(x,y+h,x+w,y+h,o.fitting==='stove'?'#534d46':'#736752');
+  }
+  if(flat && o.fitting==='bedroll'){
+    beam(g,x+1+dx*.55,y+h+dy*.55,x+w-1+dx*.55,y+h+dy*.55,1.25,'#ac9982');
+    g.drawImage(flat.top,x+dx,y+dy,w,h);g.restore();return;
   }
   if(o.fitting==='rack'){
     const vertical=h>w;
@@ -25270,6 +25324,12 @@ function paintRaisedScenery(g,p,mapView){
     g.save();g.transform(vertical?0:1,vertical?1:0,-dx/p.height,-dy/p.height,ax+dx,ay+dy);
     g.drawImage(ART.images.roomFittings,...roomFittings[o.fitting][0],0,0,span,p.height);
     g.restore();
+    if(flat){
+      // Lower plinth and worn raised lip follow the projected case.
+      beam(g,x,y+h,x+w,y+h,2,'#352b24');
+      beam(g,x+dx*.88,y+h+dy*.88,x+w+dx*.88,y+h+dy*.88,1,'#ad9573');
+      g.drawImage(flat.top,x+dx,y+dy,w,h);g.restore();return;
+    }
     artFill(g,o.fitting==='cabinet'?'wall_concrete':'floor_wood',x+dx,y+dy,w,h);
     g.fillStyle=o.fitting==='cabinet'?'#55594d7d':'#67574160';g.fillRect(x+dx,y+dy,w,h);
     beam(g,x+dx,y+h+dy,x+w+dx,y+h+dy,1.3,'#a29a8491');g.restore();return;
@@ -27422,7 +27482,7 @@ function winterIdentity(base,e,model){
   return art;
 }
 
-// One half-cycle is the distance from contact of one boot to contact of the other.
+// Preserve simulation hearing distances independently of visible footfalls.
 function winterStepLength(e,running,speed){
   const scale=e.shoreChild ? .73 : 1;
   // Distances in the same world units as the 26-unit coat, scaled for children.
@@ -27432,23 +27492,36 @@ function winterStepLength(e,running,speed){
   const shortest=maxStride*.53*(1-.23*snowAtBoots(e));
   return clamp(speed*Math.sqrt(scale)/cadence,shortest*scale,maxStride*scale);
 }
+// The coat is foreshortened in the overhead projection. Bound cadence in
+// seconds, then advance by distance so stopping never cycles a boot in place.
+function winterVisibleStride(e,running,speed){
+  const size=bodySize(e),v=speed/Math.sqrt(size);
+  const pace=e.crouch?1.55:e===P && bodyGrip?.phase==='pull'?1.7:
+    running?lerp(2.34,2.96,groundEase((v-96)/68)):lerp(1.55,2.1,groundEase((v-16)/54));
+  return Math.max(9*size,speed*Math.sqrt(size)/pace);
+}
 function winterBootRest(sign,low){return 5.5+sign*.95*(1-low)+.6*low;}
 function winterFoot(g,sign,cycle=g.cycle){
   const phase=(cycle/Math.PI+(sign<0?1:0))%2;
   // The toe stays on the ground while the body passes. The swing leg folds
   // under the coat and travels outward just enough to clear the other boot.
   const halfStride=g.stepReach??10;
-  const maxReach=7.2+1.8*g.run-1.1*g.low;
+  const maxReach=8.8+1.7*g.run-1.4*g.low;
   // Shorten the planted phase when the toe reaches the hem; the support
   // boot still advances backward at exactly the speed of the moving body.
   const stance=Math.min(.74-.20*g.run+.10*g.low,maxReach/halfStride);
   const reach=halfStride*stance;
   const t=clamp((phase-stance)/(2-stance),0,1);
-  const lift=Math.sin(Math.PI*t)*g.drive;
+  const lift=Math.sin(Math.PI*t)**2*g.drive;
   const powder=g.powder||0;
   // Heel strike and toe-off shorten the projected sole in an overhead view.
-  const roll=phase<stance ? Math.cos(Math.PI*phase/stance)*g.drive*(1-powder) : 0;
-  const travel=phase<stance ? 1-2*phase/stance : 2*t*t*(3-2*t)-1;
+  // Match the planted velocity on both sides of impact. A short cubic
+  // eases the heel down and carries the toe through release without a snap.
+  const rim=Math.min(.16,.42*stance),out=phase-stance,into=2-phase;
+  const toe=out>=0 && out<rim?(1-out/rim)**2:0;
+  const heel=into<rim?(1-into/rim)**2:0;
+  const roll=(phase<stance?Math.cos(Math.PI*phase/stance):heel-toe)*g.drive*(1-powder);
+  const travel=phase<stance?1-2*phase/stance:2*t*t*(3-2*t)-1+2*(into*heel-out*toe)/stance;
   const lateral=Math.abs(g.side),reverse=Math.max(0,-g.forward);
   const hips=g.hips||0,step=travel*reach*g.drive;
   // Open the stance in a sidestep. The trailing boot gathers toward
@@ -27508,6 +27581,8 @@ function updateWinterArmSwing(g,stepAngle,dt,reset){
   // loaded arm can swing. Follow slow steps and cap the shoulder cadence.
   const limit=2*Math.PI*lerp(1.05,1.48,g.run);
   g.armPhase=reset?0:((g.armPhase??0)+Math.min(stepAngle,limit*dt))%(2*Math.PI);
+  // Keep opposite arm and boot together across speed changes.
+  if(g.cycle!=null)g.armPhase=g.cycle%(2*Math.PI);
   const target=Math.cos(g.armPhase);
   g.armSwing=lerp(g.armSwing??target,target,1-Math.exp(-dt*13));
 }
@@ -28573,7 +28648,8 @@ function paintSeatLegs(g,art,seat,rise){
 function paintResidentSeat(g,art,seat,rise,shared=null,hero=false){
   const {kind,side,k,x}=seat;
   const y=seat.y+(hero?2.6*Math.sin(k*Math.PI):0);
-  const guitar=hero && holdsGuitar(P)?guitarHands(P):null;
+  if(hero && heroMove?.kind==='meal')shared=heroActionPose();
+  const guitar=hero && shared?.kind!=='meal' && holdsGuitar(P)?guitarHands(P):null;
   if(!hero)paintSeatLegs(g,art,seat,rise);
   if(shared){g.rotate(shared.turn||0);g.translate(0,shared.shift||0);}
   const arms=[];
@@ -28610,6 +28686,7 @@ function paintResidentSeat(g,art,seat,rise,shared=null,hero=false){
   }
   g.restore();
   if(guitar)paintGuitar(g);
+  if(shared?.kind==='meal')paintJourneyMeal(g,shared);
   for(const [suffix,ex,ey,hx,hy] of arms){
     motionSegment(g,art['arm_'+suffix+'_lower'],ex,ey,hx,hy,5.2);
     g.save();g.translate(hx,hy);g.rotate(-Math.atan2(hx-ex,hy-ey));
@@ -29189,7 +29266,9 @@ function updateFooting(e,g,dx,dy,dt,reset,walk){
   if(f && walk && Math.abs(dy)>.02){
     const up=(dy<0)===f.up;
     const k=lerp(g.stair?.k||0,up?1:-1,1-Math.exp(-dt*17));
-    g.stair={f,k,slope:clamp(dx/dy,-.5,.5)};
+    const speed=Math.abs(dy)/Math.max(dt,.001);
+    const skip=g.stair?.f===f?g.stair.skip:speed>145?4:speed>85?3:1;
+    g.stair={f,k,skip,slope:clamp(dx/dy,-.5,.5)};
   }else if(f && g.stair?.f===f){
     g.stair.k*=Math.exp(-dt*17);
   }else if(g.stair && Math.abs(g.stair.k*=Math.exp(-dt*17))<.02)g.stair=null;
@@ -29211,19 +29290,20 @@ function footingPose(e,g){
   const height=19*contact*size;
   const side=e.x>=f.x?1:-1;
   const [x,y]=localVector(e,side*.71*T+f.x-e.x+px*(flatRailHeight-height),py*(flatRailHeight-height));
-  return {e,f,z,step,contact,size,px,py,height,slope:g.stair.slope,drive:g.drive,
+  return {e,f,z,step,skip:g.stair.skip,contact,size,px,py,height,slope:g.stair.slope,drive:g.drive,
     w,up:k>0,lean:(k>0?2.7:-1.25)*w*g.forward,turn:.07*Math.cos(g.cycle)*w,
     rail:k<0 && Math.abs(x)>5 && Math.hypot(x,y)<21*size?[x/size,y/size]:null};
 }
-// Each foot visits alternate tread centres. It stays planted for 60%
-// of the cycle; the other foot eases over two risers. Distance drives
+// Each foot visits alternate contacts. Fast crossings skip risers
+// without stretching the planted part of the step. Distance drives
 // the phase, so reversing or changing speed cannot reset the contact.
 const flatStance=.6;
 function treadFoot(p,foot,sign){
   const {e,f,z,step,size,px,py,contact,height}=p;
-  const parity=sign<0?0:1,from=2*Math.floor((z-parity)/2)+parity;
-  const swing=groundEase((z-from-flatStance)/(2-2*flatStance));
-  const index=clamp(from+2*swing,0,flatStairCount);
+  const skip=p.skip||1,span=2*skip,parity=sign<0?0:skip;
+  const from=span*Math.floor((z-parity)/span)+parity;
+  const swing=groundEase((z-from-flatStance)/(span-2*flatStance));
+  const index=clamp(from+span*swing,0,flatStairCount);
   const lift=Math.sin(Math.PI*swing)*clamp((p.drive||0)*2,0,1);
   const dy=(index-z)*step,dx=sign*Math.sign(Math.sin(e.ang))*4.25*size+dy*(p.slope||0);
   // Match the horizontal face of the concrete step, not the inclined
@@ -30379,9 +30459,9 @@ function surfacePose(g,held){
 // Presentation only. Loot, inventory, light state and health remain authoritative.
 const heroActions=humanMotionOn && !location.hash.includes('hero-actions-off');
 let heroMove,painTime=0;
-function heroHandsReady(){
+function heroHandsReady(meal=false){
   return heroActions && !reducedCameraMotion.matches && sharedReady(P) &&
-    !P.sit && !benchRest && !(GAIT.get(P)?.seatRise<1) && P.campRise==null && !layingFire && !winterDoorPose() && !winterWristLift();
+    (meal && P.sit || !P.sit && !benchRest && !(GAIT.get(P)?.seatRise<1)) && (P.campRise==null || meal && P.sit && P.campRise===0) && !layingFire && !winterDoorPose() && !winterWristLift();
 }
 function finishHeroMove(){
   const a=heroMove;
@@ -30419,13 +30499,17 @@ function visibleHeroLight(){
   return heroMove?.pending ? S.torch===false : S.torch!==false;
 }
 function tickHeroActions(dt){
-  if(!heroHandsReady()){
+  if(!heroHandsReady(heroMove?.kind==="meal")){
     painTime=0;if(heroMove)finishHeroMove();return;
   }
   painTime=S.bleed>0 && !panel && !heroMove && !P.sprinting?painTime+dt:0;
   const a=heroMove;if(!a)return;
   if((a.kind!=='lamp' && dE(P,a)>5) || (a.kind==='drop' && !a.o.loot[a.id])){
     finishHeroMove();return;
+  }
+  if(a.kind==='hands'){
+    if(S.weapon!=='hands' || !a.e.alive){finishHeroMove();return;}
+    if(panel)return;
   }
   a.t+=dt;
   if(a.pending && a.t>=.11){a.pending=false;play('click');}
@@ -30435,7 +30519,7 @@ function tickHeroActions(dt){
   if(a.kind==='search' && panel?.o!==a.o && a.close==null)a.close=a.t;
   const end=a.kind==='search'?(a.close??Infinity)+.28:
     a.kind==='take'?1.28:a.kind==='drop'?a.land+.33:.46;
-  if(a.t>=end)finishHeroMove();
+  if(a.t>=(a.duration??end))finishHeroMove();
 }
 function heroActionPose(){
   const a=heroMove;
@@ -30448,6 +30532,7 @@ function heroActionPose(){
       hands:free?[null,[-4.7,8.9]]:null};
   }
   const {kind,t}=a;
+  if(kind==='meal'||kind==='hands')return mealPose(a);
   if(kind==='lamp'){
     const k=groundEase(t/.11)*groundEase((.46-t)/.23);
     return {kind,k,nod:.28*k,twist:-.10*k,hands:[null,[3,8.4]],stow:.53*k};
@@ -30477,6 +30562,7 @@ function heroActionPose(){
     prop:take?{id:a.id,x,y,size:.76*gestureWindow(t,.22,1.04,.16),angle:-.4*tuck}:null};
 }
 function paintHeroAction(g,p){
+  if(p.kind==='meal')return paintJourneyMeal(g,p);
   if(p.kind==='lamp'){
     g.save();g.globalAlpha*=p.k;
     g.fillStyle='#293238';g.fillRect(1,7,4,4.8);
@@ -30488,6 +30574,159 @@ function paintHeroAction(g,p){
   const s=item.size*fieldItemSize(item.id)/Math.max(im.width,im.height);
   g.save();g.translate(item.x,item.y);g.rotate(item.angle);
   g.drawImage(im,-im.width*s/2,-im.height*s/2,im.width*s,im.height*s);g.restore();
+}
+
+// Transient poses. Movement, inventory and surrender settle before presentation.
+const journeyOn=humanMotionOn && !location.hash.includes('journey-off');
+let heroLeap=null;
+function journeyReady(){return journeyOn && !reducedCameraMotion.matches;}
+function journeyMeal(id){
+  if(journeyReady() && heroHandsReady(true))
+    beginHeroMove('meal',{id,duration:['tea','coffee'].includes(id)?2.85:id==='cans'?2.25:1.85});
+}
+function journeyHands(e){
+  if(journeyReady() && heroHandsReady())beginHeroMove('hands',{e,duration:1.55});
+}
+function mealPose(a){
+  const {id,t,duration,kind}=a,k=gestureWindow(t,0,duration,.32);
+  if(kind==='hands'){
+    const angle=Math.atan2(a.e.y-P.y,a.e.x-P.x)-P.ang;
+    return {kind,k,turn:k*Math.atan2(Math.sin(angle),Math.cos(angle)),
+      hands:[[-15,5.7],[14.5,6.4]],lean:-.7*k,nod:.16*k};
+  }
+  const drink=id==='tea'||id==='coffee',tin=id==='cans';
+  const lift=drink?gestureWindow(t,1.46,2.39,.32):
+    tin?gestureWindow(t,.61,1.18,.21)+gestureWindow(t,1.37,1.96,.21):
+    gestureWindow(t,.38,1.05,.23)+gestureWindow(t,1.07,1.62,.20);
+  const open=drink?gestureWindow(t,.57,2.56,.25):0;
+  const pour=drink?gestureWindow(t,.81,1.49,.2):0;
+  const twist=Math.sin(t*32)*(1-open);
+  const left=drink?[-4.8-1.4*lift,11.2-2*lift]:tin?[-5,10.7]:[-5.1-lift,11.3-1.6*lift];
+  const right=drink?[lerp(2+.55*twist,6.3,open)-2.8*lift,11.3+.6*open-4.5*lift]:
+    tin?[lerp(2.9,5,lift),12-3.4*lift]:[4.8-1.8*lift,12.1-4.2*lift];
+  return {kind,id,t,k,lift,open,pour,drink,tin,hands:[left,right],
+    stow:k,nod:k*(.23+.32*lift),twist:.09*k*(lift-pour),head:-.09*k*lift};
+}
+function paintJourneyMeal(g,p){
+  const {drink,tin,k,lift,open,pour,id,t}=p,[[lx,ly],[rx,ry]]=p.hands;
+  g.save();g.globalAlpha*=groundEase((k-.62)/.38);
+  const oval=(x,y,w,h,c)=>{g.fillStyle=c;g.beginPath();g.ellipse(x,y,w,h,0,0,2*Math.PI);g.fill();};
+  const line=(x,y,u,v,c,w)=>{g.strokeStyle=c;g.lineWidth=w;g.beginPath();g.moveTo(x,y);g.lineTo(u,v);g.stroke();};
+  if(drink || tin){
+    const x=drink?rx-2.5:lx+2.3,y=drink?ry:ly,r=drink?2.35:3;
+    if(drink){
+      const angle=lerp(0,.97,open)*(1-pour);
+      g.save();g.translate(lx,ly);g.rotate(angle);
+      const metal=g.createLinearGradient(0,-2.35,0,2.35);
+      ['#293b3a','#9cae9c','#526b5d','#293c39'].forEach((c,i)=>metal.addColorStop(i/3,c));
+      g.fillStyle=metal;g.fillRect(-4.7,-2.35,8,4.7);
+      line(-4,-2.1,-4,2.1,'#abb6b5',.8);line(3.1,-1.9,3.1,1.9,'#bcc7c3',1.1);
+      oval(3.85,0,.65,1.55,'#293439');g.restore();
+    }
+    oval(x,y+.65,r+.3,r,'#374341');oval(x,y,r,r*(1-.24*lift*drink),'#d1d3be');
+    oval(x,y,r-.45,(r-.45)*(1-.24*lift*drink),tin?'#955d38':t<1?'#697674':id==='tea'?'#874e23':'#392319');
+    if(pour>.88)line(lx+4,ly,x,y,'#bc8849',.68);
+    if(drink && open>.8 && t>1 && !winterShelter(P)){
+      g.save();g.translate(x,y);g.rotate(Math.PI/2-P.ang);
+      for(let i=0;i<2;i++){
+        const f=(t*1.25+i*.5)%1;
+        g.strokeStyle='rgba(242,248,250,'+(.65*Math.sin(Math.PI*f))+')';g.lineWidth=.74;
+        g.beginPath();g.moveTo(i-1,-2-f*5);g.bezierCurveTo(i+2,-4-f*6,i-3,-5-f*7,i,-7-f*8);g.stroke();
+      }
+      g.restore();
+    }
+    if(tin){
+      for(let i=-1;i<=1;i++)oval(x+i,y+i*i,.48,.52,'#ddaa63');
+      const u=rx-5,v=ry-1.3-lift;
+      line(rx,ry,u,v,'#d0d6ce',.8);oval(u,v,1.38,.86,'#c4c8bf');
+      if(lift<.96)oval(u,v,.82,.58,'#ae7548');
+    }
+  }else{
+    const im=fieldFindImage(id);
+    if(im){
+      const s=(8.5-(t>1?1:0))/Math.max(im.width,im.height);
+      g.translate(rx-2.5,ry);g.rotate(.18+.42*lift);
+      g.drawImage(im,-im.width*s/2,-im.height*s/2,im.width*s,im.height*s);
+    }
+  }
+  g.restore();
+}
+function journeyLeapStep(){
+  const a=heroLeap;if(!a)return;
+  if(!P.jumpT){a.land=environmentTime;return;}
+  if(a.o || !journeyReady())return;
+  // Latch the first actual contact. A stationary jump beside a box is not a vault.
+  const o=objs.find(o=>o.solid && (o.k==='crate'||o.k==='bench'||o.fitting==='bench'&&!o.workbench) &&
+    Math.hypot(clamp(P.x,o.x,o.x+o.w)-P.x,clamp(P.y,o.y,o.y+o.h)-P.y)<P.r-.05);
+  if(!o)return;
+  a.o=o;a.touch=1-P.jumpT/JUMP_T;
+  a.x=clamp(P.x+8*Math.sin(P.ang),o.x+1,o.x+o.w-1);
+  a.y=clamp(P.y-8*Math.cos(P.ang),o.y+1,o.y+o.h-1);
+}
+function journeyLocal(x,y){
+  const sw=actorFrameMotion(P,gaitOf(P).moving),s=Math.sin(P.ang),c=Math.cos(P.ang);
+  x=(x-(sw?.dx||0))/(sw?.k||1);y=(y-(sw?.dy||0))/(sw?.k||1);
+  return [s*x-c*y,c*x+s*y];
+}
+function journeyPose(g){
+  if(!journeyReady() || !P.alive || P.sit || P.wounded || stairTurn)return null;
+  const a=heroLeap,t=lookout,f=(t.y+t.half+t.run-P.y)/t.run;
+  const land=a?.land!=null?environmentTime-a.land:1;
+  if(!P.jumpT && land>=.32 && !P.pitSlip && !(S.flags.onLookout && f>0 && f<1))return null;
+  const held=g?.heldId??S.weapon,free=held==='hands',busy=held==='guitar'||weaponLocal(P)?.grip==='two'||
+    P.reload||P.knifeSwing||P.shotFlash||IN.fire||IN.btnFire||IN.aimStick?.active;
+  const hands=(l,r)=>busy?null:[free?l:null,r];
+  if(P.jumpT && a){
+    const u=1-P.jumpT/JUMP_T,k=Math.sin(Math.PI*u),o=a.o;
+    const p={kind:o?'vault':'jump',k,u,stride:!!(o&&!busy||!o&&a.running),roll:-1.6*k*Math.cos(Math.PI*u),
+      lean:(o?2:1)*k,twist:o?.24*k:0,hands:hands([-12,4],[12,6])};
+    if(o && !busy){
+      const [dx,dy]=raisedOffset(o.x+o.w/2,o.y+o.h/2,o.k==='crate'?14:9);
+      const [x,y]=journeyLocal(a.x+dx-P.x,a.y+dy-P.y);
+      const reach=gestureWindow(u,a.touch,.79,.17)*groundEase((16-Math.hypot(x-7,y))/4);
+      p.hands[1]=[lerp(12,x,reach),lerp(6,y,reach)];
+      p.grip=Math.max(k,reach);
+    }
+    return p;
+  }
+  if(P.pitSlip){
+    const u=1-P.pitSlip/.85,k=Math.sin(Math.PI*Math.sqrt(u));
+    const side=Math.cos(P.ang)>=0?1:-1;
+    return {kind:'pit',u,k,side,bend:.88*k,twist:side*.3*k,roll:1.4*k,nod:k,
+      hands:hands([-10,side<0?15:4],[10,side>0?15:4])};
+  }
+  if(land<.32){
+    const k=gestureWindow(land,0,.32,.12);
+    return {kind:'land',k,bend:.62*k,roll:2.1*Math.sin(land*17)*k,hands:hands([-11,7],[11,7])};
+  }
+  if(!S.flags.onLookout || f<=0 || f>=1)return null;
+  const k=gestureWindow(f,0,1,.1),up=Math.sin(P.ang)<0;
+  const rail=P.x>=t.x?1:-1,at=lookoutOffset(P.y);
+  // Intersect the projected rail with the wrist's screen row.
+  const [px,py]=raisedOffset(t.x,t.y,1);
+  const q=clamp((f*t.run+22*py-at[1]-5*Math.sin(P.ang))/(t.run-py*(t.rise+1)),0,1);
+  const height=22+(t.rise+1)*q;
+  const [x,y]=journeyLocal(t.x+rail*t.width/2+px*height-P.x-at[0],(f-q)*t.run+py*height-at[1]);
+  const side=Math.sign(x),h=[x,y];
+  return {kind:'stairs',k,phase:Math.PI*f*t.steps/4,up,bend:k*(up?.30:.18),nod:k*(up?.18:.55),
+    hands:Math.abs(x)>5 && Math.abs(x)<25?hands(side<0?h:null,side>0?h:null):null};
+}
+function journeyBoot(p,foot,sign){
+  const {kind,k}=p;
+  if(kind==='jump'||kind==='vault'){
+    const lead=p.stride?sign*Math.sin(p.u*Math.PI*1.5):0;
+    foot[0]=lerp(foot[0],sign*5,k);foot[1]=lerp(foot[1],(p.stride?4:8)+8*lead,k);
+    foot[2]=lerp(foot[2],1.25+.4*lead,k);
+  }else if(kind==='land'){foot[0]+=sign*1.5*k;foot[1]+=2.1*k;}
+  else if(kind==='pit'){
+    const stuck=sign!==p.side,pull=gestureWindow(p.u,.31,.92,.23);
+    foot[0]+=sign*k*(stuck?1:3);foot[1]+=stuck?10*pull:-4*k;
+    foot[2]+=stuck?1.55*pull:0;
+  }else if(kind==='stairs'){
+    const step=sign*Math.sin(p.phase),lift=Math.max(0,sign*Math.cos(p.phase));
+    foot[1]=lerp(foot[1],3+(p.up?7:-8)*step,k);
+    foot[2]=lerp(foot[2],lift*(p.up?1.35:.72),k);
+  }
 }
 
 // Each chapter keeps its existing save key. Activities such as lighting the first fire
@@ -31142,7 +31381,7 @@ function winterRestore(d){
   resetStairTurn();resetResidentScenes();
   winterAlerts.length=0;resetWinterDoors(d.flags?.openDoors);
   for(const e of ents){const g=GAIT.get(e);if(g)g.surface=g.travel=null;}
-  heroMove=null;painTime=0;
+  heroMove=null;heroLeap=null;painTime=0;
   resetSharedMotion();resetHeroPause();resetRoadMotion();resetShoreMotion();resetPersonalMotion();resetDailyMotion();brushEntry=null;resetBranchContact();coldPuffs.length=loosePowder.length=0;breathDelay=.45;
   S=d;
   const order=S.flags.flatStory;
@@ -31485,21 +31724,99 @@ function snowMaterial(){
   }
   return c;
 }
+// Baked in plan coordinates. Sample the wood between the photographed joints.
+function flatBoards(g,x,y,w,h,rand){
+  const atlas=district.images.groundscan,half=atlas.width/2;
+  g.save();g.beginPath();g.rect(x,y,w,h);g.clip();
+  for(let v=y;v<y+h;v+=5){
+    for(let u=x-Math.floor(rand()*64);u<x+w;){
+      const span=56+Math.floor(rand()*53);
+      const grain=.175+Math.floor(rand()*4)*.188+rand()*.045;
+      g.drawImage(atlas,half*rand()*.24,half*(1+grain),half*.74,half*.08,u,v,span,5);
+      g.fillStyle=rand()<.5?'#391e1210':'#e6bd8a10';g.fillRect(u,v,span,5);
+      g.fillStyle='#28211e27';g.fillRect(u,v,span,1);g.fillRect(u,v,1,5);
+      u+=span;
+    }
+  }
+  g.restore();
+}
+function flatTraffic(g,x,y,rx,ry,rand){
+  g.save();g.translate(x,y);g.scale(rx,ry);
+  const wear=g.createRadialGradient(0,0,0,0,0,1);
+  wear.addColorStop(0,'#cabca036');wear.addColorStop(1,'#cabca000');
+  g.fillStyle=wear;g.fillRect(-1,-1,2,2);g.restore();
+  for(let k=0;k<32;k++){
+    const u=x+(rand()-rand())*rx,v=y+(rand()-rand())*ry;
+    beam(g,u,v,u+rand()*3-1,v+rand()*4,.6,k%2?'#dfccab33':'#33291f32');
+  }
+}
+function flatTextile(g,cx,cy,w,h,runner,rand){
+  g.save();g.translate(cx,cy);g.rotate(runner?.032:-.024);
+  const box=(pad,color)=>{g.fillStyle=color;g.fillRect(pad-w/2,pad-h/2,w-pad*2,h-pad*2);};
+  g.shadowColor='#1e191777';g.shadowBlur=1.6;g.shadowOffsetY=1;
+  box(0,'#473b30');g.shadowColor='transparent';
+  for(const s of [-1,1])for(let j=2;j<w-2;j++){
+    const x=j-w/2,y=s*h/2;
+    beam(g,x,y,x+rand()-.5,y+s*(1+rand()*2),.65,'#beac87a6');
+  }
+  if(runner){
+    box(1,'#536361');
+    for(let y=-h/2+3;y<h/2-2;y+=8){
+      for(const [k,c] of [[0,'#9d8e71'],[2,'#343f40'],[4,'#775447']])
+        beam(g,1-w/2,y+k,w/2-1,y+k,1.4,c);
+    }
+  }else{
+    box(1,'#966e50');box(2,'#453e38');box(5,'#a5855e');box(6,'#793f35');
+    const diamond=(x,y,a,b,color)=>{
+      g.beginPath();g.moveTo(x-a,y);g.lineTo(x,y-b);g.lineTo(x+a,y);g.lineTo(x,y+b);g.closePath();
+      g.fillStyle=color;g.fill();
+    };
+    for(const s of [-1,1]){
+      for(let x=4-w/2;x<=w/2-4;x+=5)diamond(x,s*(h/2-3.5),2,1.3,'#b9966c');
+      for(let y=5-h/2;y<=h/2-5;y+=5)diamond(s*(w/2-3.5),y,1.3,2,'#b9966c');
+      for(const t of [-1,1]){
+        const x=s*w*.265,y=t*h*.23;
+        diamond(x,y,4,2,'#ab8053');diamond(x,y,2,4,'#ab8053');diamond(x,y,1.5,1.5,'#434342');
+      }
+    }
+    for(const [k,c] of [[1,'#b09065'],[.89,'#414747'],[.57,'#a57955'],[.44,'#733c35'],[.19,'#c1a478']])
+      diamond(0,0,w*.34*k,h*.32*k,c);
+  }
+  for(let i=0;i<w*h*.65;i++){
+    g.fillStyle=i%2?'#efcea638':'#211a173f';
+    g.fillRect(rand()*(w-2)-w/2,rand()*(h-1)-h/2,2,.75);
+  }
+  g.restore();
+}
+function livingFlatFloor(g,r){
+  const rand=mulberry32(179+r.n);
+  if(r.n===1){
+    flatBoards(g,T,T,8*T,(r.h-2)*T,rand);
+    flatTraffic(g,9*T,6.6*T,49,25,rand);
+    flatTextile(g,3.25*T,7.7*T,80,70,false,rand);
+    return;
+  }
+  flatTraffic(g,9*T,5.6*T,7*T,19,rand);
+  for(let bay=0;bay<3;bay++){
+    const x=(1+bay*5)*T;
+    for(const south of [false,true]){
+      const sill=south?214:146;
+      flatBoards(g,x,south?sill:T,5*T,south?10*T-sill:sill-T,rand);
+      flatTraffic(g,x+3.55*T,sill,23,39,rand);
+      beam(g,x+2.75*T,sill,x+4.35*T,sill,1.1,'#624e3b');
+    }
+    const kind=(bay+r.n-2)%3;
+    if(kind===0)flatTextile(g,x+2.88*T,3.1*T,64,44,false,rand);
+    if(kind===1)flatTextile(g,x+2.57*T,2.73*T,25,64,true,rand);
+  }
+}
 function winterRoom(r){
   const c=winterCanvas(r.w*T,r.h*T),g=c.getContext('2d'),w=c.width,h=c.height;
   winterPaving(g,'slab',0,0,w,h);
-  const rug=(x,y,rw,rh)=>{
-    artFill(g,'floor_wood',x,y,rw,rh);g.fillStyle='rgba(93,49,39,.65)';g.fillRect(x,y,rw,rh);
-    g.strokeStyle='#ac9574';g.strokeRect(x+3,y+3,rw-6,rh-6);g.strokeRect(x+6,y+6,rw-12,rh-12);
-    g.save();g.beginPath();g.rect(x+8,y+8,rw-16,rh-16);g.clip();
-    for(let j=0;j<rh;j+=10)for(let i=0;i<rw;i+=12){g.beginPath();g.moveTo(x+i,y+j);g.lineTo(x+i+5,y+j+4);g.lineTo(x+i+10,y+j);g.stroke();}
-    g.restore();
-  };
-  if(r.n===1 && !r.abandoned){winterPaving(g,'boards',T,T,8*T,h-2*T);rug(2*T,6.6*T,2.5*T,2.2*T);}
+  if(!r.abandoned)livingFlatFloor(g,r);
   else{
     for(const y of [T,6.8*T])winterPaving(g,'boards',T,y,15*T,3*T);
     if(r.abandoned && r.n===1)winterPaving(g,'slab',11*T,6.55*T,2*T,3.45*T);
-    if(!r.abandoned)for(const x of [3.2,8.2,13.2])rug(x*T,1.7*T,T*1.55,T*1.25);
   }
   const ox=r.x*T,oy=r.y*T;g.translate(-ox,-oy);
   for(let j=0;j<r.h;j++)for(let i=0;i<r.w;i++)if(tAt(r.x+i,r.y+j)===CO){
