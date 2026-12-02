@@ -28515,6 +28515,9 @@ function winterSeatRise(e){
 function residentSeat(e,rise){
   if(e===P || !e.sid || rise>=1 || !freeForRoutine(e) || holdsGuitar(e) ||
      e.reload>0 || e.jumpT>0 || (e.shoreAction && e.shoreAction!=='warm'))return null;
+  return seatPreference(e,rise);
+}
+function seatPreference(e,rise){
   let key=0;
   for(const ch of e.sid)key=Math.imul(key,31)+ch.charCodeAt(0);
   key=(key^(key>>>16))>>>0;
@@ -28526,11 +28529,15 @@ function residentSeat(e,rise){
 // The civilian leg cutout includes a sole. Repeating it for the thigh,
 // shin and toe shows three soles. Use a continuous trouser leg and one boot.
 let lidiaLegs;
-function paintLidiaLegs(g,rise){
+function civilianSeatLegs(){
   if(!lidiaLegs){
     lidiaLegs={};
     fitWinterLegs(lidiaLegs,winterWorkwear.ar_work_brown);
   }
+  return lidiaLegs;
+}
+function paintLidiaLegs(g,rise){
+  civilianSeatLegs();
   const k=groundEase(1-rise);
   for(const sign of [-1,1]){
     const x=sign*lerp(3.6,3.8,k),y=lerp(winterBootRest(sign,0),12.1+sign*.65,k);
@@ -28540,45 +28547,61 @@ function paintLidiaLegs(g,rise){
     g.drawImage(lidiaLegs.boot,-2.05,-2.8,4.1,6);g.restore();
   }
 }
+// One pair of opaque boots in body space, before any upper-body gesture.
+function paintSeatLegs(g,art,seat,rise){
+  if(seat.lap){paintLidiaLegs(g,rise);return;}
+  const kit=art.boot?art:civilianSeatLegs();
+  const {k,kind,side}=seat;
+  for(const sign of [-1,1]){
+    const folded=kind===2 && sign===side;
+    const [kx,ky,tx,ty]=kind===0?[6.6,9.6,6.4,13.6]:
+      kind===1?[4.5,7.6,sign===side?5.3:4.6,sign===side?14.5:12.6]:
+      folded?[9.2,7.1,2.3,8.8]:[4.7,9.2,5.3,14.1];
+    const nx=sign*lerp(3.6,kx,k),ny=lerp(2,ky,k);
+    const bx=sign*lerp(3.6,tx,k),by=lerp(winterBootRest(sign,0),ty,k);
+    if(SHADOWS){
+      g.save();if(folded)g.globalAlpha*=1-k;
+      g.drawImage(shadowStamp,bx-3.7,by-3.7,7.4,9.5);g.restore();
+    }
+    const fabric=kit[sign<0?'leg_l':'leg_r'];
+    motionSegment(g,fabric,sign*3.5,-2,nx,ny,6.2);
+    motionSegment(g,fabric,nx,ny,bx,by,5);
+    g.save();g.translate(bx,by);g.rotate(sign*lerp(.06,folded?1.32:-.1,k));
+    g.drawImage(kit.boot,-2.15,-3,4.3,lerp(7.2,6.1,k));g.restore();
+  }
+}
 function paintResidentSeat(g,art,seat,rise,shared=null,hero=false){
   const {kind,side,k,x}=seat;
   const y=seat.y+(hero?2.6*Math.sin(k*Math.PI):0);
   const guitar=hero && holdsGuitar(P)?guitarHands(P):null;
-  if(seat.lap){
-    paintLidiaLegs(g,rise);
-    if(shared){g.rotate(shared.turn||0);g.translate(0,shared.shift||0);}
-  }
+  if(!hero)paintSeatLegs(g,art,seat,rise);
+  if(shared){g.rotate(shared.turn||0);g.translate(0,shared.shift||0);}
   const arms=[];
   for(const sign of [-1,1]){
     const suffix=sign<0?'l':'r',folded=kind===2 && sign===side;
-    // Knee, toe, elbow and wrist in body space. The folded shin points in
-    // across the seat; the opposite foot bears weight on the ground.
-    const [kx,ky,tx,ty,ex,ey,hx,hy]=seat.lap?[0,0,0,0,7.95,5.65,2.45,8.7+sign*.35]:hero?[5.9,10.6,6.1,14.2+sign*1.4,8.2,5.8,5.5,10.5+sign*.6]:kind===0?[8.6,10.6,8.1,15.3,8.6,10.2,2.1,13]:
-      kind===1?[5.4,8.3,sign===side?7:5.8,sign===side?17.8:14.3,10.6,1,9.3,-5.2]:
-      folded?[11,7.8,1.9,10,10.1,4.3,7.4,9.6]:[5.5,10.5,6.6,17,10.5,5.9,4.4,9.8];
-    if(!seat.lap){
-      const nx=sign*lerp(8-3*rise,kx,k),ny=lerp(10-4*rise,ky,k);
-      const bx=lerp(hero?sign*3.6:nx,sign*tx,k),by=lerp(hero?winterBootRest(sign,0):ny,ty,k),leg=art['leg_'+suffix];
-      if(!folded){
-        g.save();g.globalAlpha*=hero?1:k;
-        if(SHADOWS)g.drawImage(shadowStamp,bx-4,by-4,8,10);g.restore();
-      }
+    const [ex,ey,hx,hy]=seat.lap?[7.95,5.65,2.45,8.7+sign*.35]:
+      hero?[8.2,5.8,5.5,10.5+sign*.6]:kind===0?[7.6,9.2,2.1,11]:
+      kind===1?[9.3,-1.5,8.9,3.4]:folded?[9.4,4.3,6.7,8.3]:[9.6,5.9,4.4,9.1];
+    if(hero){
+      const nx=sign*lerp(8-3*rise,5.9,k),ny=lerp(10-4*rise,10.6,k);
+      const bx=sign*lerp(3.6,6.1,k),by=lerp(winterBootRest(sign,0),14.2+sign*1.4,k),leg=art['leg_'+suffix];
+      if(SHADOWS)g.drawImage(shadowStamp,bx-4,by-4,8,10);
       motionSegment(g,leg,sign*4,0,nx,ny,6+k*.7);
-      g.save();g.globalAlpha*=hero?1:k;
       motionSegment(g,leg,nx,ny,bx,by,5.5);
-      g.translate(bx,by);g.rotate(sign*(folded?1.45:-.12));
+      g.save();g.translate(bx,by);g.rotate(-sign*.12);
       g.drawImage(art.boot||leg,-2.2,-2.8,4.4,6.2);g.restore();
     }
-    const rest=[sign*lerp(hero?art.shoulder-.7:6+rise*2,hx,k),lerp(hero?5.2:8,hy,k)];
+    const rest=[sign*lerp((art.shoulder||8.4)-.7,hx,k),lerp(5.2,hy,k)];
     const hand=guitar?guitar[sign>0?1:0]:shared?sharedHand(shared,sign,...rest):rest;
-    const weight=guitar?1:Math.max(hero?1-k:0,shared?.hands?.[sign>0?1:0]?shared.k:0);
+    const weight=guitar?1:Math.max(1-k,shared?.hands?.[sign>0?1:0]?shared.k:0);
     const [ax,ay,u,v,h,j]=winterArm(sign,x+sign*6.8,y-2+(shared?.lean||0),...hand);
     const elbowX=lerp(sign*lerp(9,ex,k),u,weight),elbowY=lerp(lerp(5,ey,k),v,weight);
     motionSegment(g,art['arm_'+suffix+'_upper'],ax,ay,elbowX,elbowY,6.4);
     arms.push([suffix,elbowX,elbowY,h,j]);
   }
   g.save();g.translate(x,y+(shared?.lean||0));g.rotate(shared?.twist||0);
-  if(hero)g.scale(lerp(art.shoulder*.95/8.4,1,k),lerp(.95,1,k));
+  if(!hero)g.translate(0,-.95*(1-k));
+  g.scale(lerp((art.shoulder||8.4)*.95/8.4,1,k),lerp(.95,1,k));
   g.drawImage(art.core,-11.7,-11.8,23.4,23+rise*2);
   if(hero)paintWinterLoadout(g,null);
   if(shared?.head || shared?.nod){
@@ -28630,21 +28653,21 @@ function paintRestingResident(g,e,opacity,personal=personalPose(e)) {
   const shared=!(personal||job||pose) && sharedPose(e,null);
   const hero=e===P && !working && !pose && !personal && !e.captive && !e.wounded && rise<1;
   if(seat || shared || hero){
-    if(shared && !seat?.lap){g.rotate(shared.turn||0);g.translate(0,shared.shift||0);}
     paintResidentSeat(g,art,seat||{kind:0,side:1,k:hero?groundEase(1-rise):0,x:0,y:0},rise,shared,hero);
     paintSharedSnow(g,e);
     g.restore();return true;
   }
   const lap=e.sid==='lidia' && rise<1;
-  if(lap){
+  const seated=e!==P && e.sid && rise<1 && !e.wounded && !e.captive;
+  if(seated){
     g.save();g.rotate(-(pose?.turn||personal?.turn||0));
-    paintLidiaLegs(g,rise);g.restore();
+    paintSeatLegs(g,art,seatPreference(e,rise),rise);g.restore();
   }
   if(personal?.shift)g.translate(0,personal.shift);
   if(personal?.kind==='garage' && personal.first)paintGarage(g,personal);
   for (const [i,side] of ['l','r'].entries()) {
     const sign = i*2-1;
-    if(!lap)motionSegment(g,art['leg_'+side],sign*4,0,sign*(8-3*rise),10-4*rise,6);
+    if(!seated)motionSegment(g,art['leg_'+side],sign*4,0,sign*(8-3*rise),10-4*rise,6);
     if(!working && !pose)motionSegment(g,art['arm_'+side+'_upper'],sign*6.8,-2,sign*9,5,6.4);
   }
   g.drawImage(art.core,-11.7,-11.8+lean,23.4,23+rise*2);
