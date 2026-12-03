@@ -23006,6 +23006,17 @@ function doorSkin(slide){
       beam(g,x+.4,0,x+.4,84,1,'#332e28ab');
     }
   }
+  if(!slide){
+    // Stiles and joint shadows give the leaf a frame even in the steep overhead view.
+    for(const y of [3,66]){
+      g.drawImage(lookoutBoard(y,false),2,y,60,10);
+      beam(g,3,y+10,61,y+10,1.45,'#332c25aa');
+    }
+    for(const x of [1,56]){
+      g.save();g.translate(x,82);g.rotate(-Math.PI/2);
+      g.drawImage(lookoutBoard(x,false),0,0,80,7);g.restore();
+    }
+  }
   for(const v of [11,70]){
     const width=slide?60:20;
     g.fillStyle=slide?'#51504a':'#47443b';g.fillRect(2,v,width,3.8);
@@ -23032,7 +23043,13 @@ function paintOpenLeaf(g,o,mapView=false){
       g.beginPath();g.moveTo(x-tx,y-ty);g.lineTo(x+tx,y+ty);
       g.lineTo(x+tx+dx,y+ty+dy);g.lineTo(x-tx+dx,y-ty+dy);g.closePath();
       g.fillStyle=slide?'#61645e':'#625847';g.fill();
-      beam(g,x-tx,y-ty,x-tx+dx,y-ty+dy,1,'#968c79');
+      const edge=side>0?-1:1,ix=x+edge*tx,iy=y+edge*ty;
+      beam(g,ix,iy,ix+dx,iy+dy,2.4,slide?'#363a38':'#3a342d');
+      beam(g,x-edge*tx,y-edge*ty,x-edge*tx+dx,y-edge*ty+dy,1.3,slide?'#97998e':'#ae9b7e');
+      g.save();g.translate(x+dx,y+dy);g.transform(p.ny,-p.nx,p.nx,p.ny,0,0);
+      g.fillStyle=slide?'#726f63':'#877760';g.fillRect(-half,-3.3,2*half,6.6);
+      if(!slide)g.drawImage(lookoutBoard(7,false),-half,-3.3,2*half,6.6);
+      beam(g,-half,-2.6,half,-2.6,.85,slide?'#b2afa1':'#b6a486');g.restore();
     }
   }
   for(const side of p.sides){
@@ -23041,8 +23058,22 @@ function paintOpenLeaf(g,o,mapView=false){
     const [dx,dy]=raisedOffset(ax,ay,slide?49:38,false),[ex,ey]=raisedOffset(bx,by,slide?49:38,false);
     g.save();g.transform((bx+ex-ax-dx)/64,(by+ey-ay-dy)/64,-dx/84,-dy/84,ax+dx,ay+dy);
     g.drawImage(doorSkin(slide),0,0);g.restore();
-    beam(g,ax+dx,ay+dy,bx+ex,by+ey,2.3,slide?'#93958b':'#988a76');
-    beam(g,bx+ex,by+ey,bx,by,2,'#514b41');
+    // The top and latch edge rotate with the leaf; the jamb stays on the threshold.
+    const len=Math.hypot(bx-ax,by-ay),thick=slide?2.5:3.2;
+    const nx=(by-ay)/len*side*thick,ny=(ax-bx)/len*side*thick;
+    const topX=bx+ex,topY=by+ey;
+    g.beginPath();g.moveTo(bx,by);g.lineTo(topX,topY);
+    g.lineTo(topX+nx,topY+ny);g.lineTo(bx+nx,by+ny);g.closePath();
+    g.fillStyle=slide?'#404440':'#493d30';g.fill();
+    g.beginPath();g.moveTo(ax+dx,ay+dy);g.lineTo(topX,topY);
+    g.lineTo(topX+nx,topY+ny);g.lineTo(ax+dx+nx,ay+dy+ny);g.closePath();
+    g.fillStyle=slide?'#777a72':'#96846a';g.fill();
+    if(!slide){
+      g.save();g.transform((topX-ax-dx)/64,(topY-ay-dy)/64,nx/8,ny/8,ax+dx,ay+dy);
+      g.drawImage(lookoutBoard(4,false),0,0,64,8);g.restore();
+    }
+    beam(g,ax+dx+nx,ay+dy+ny,topX+nx,topY+ny,.8,slide?'#a8aba1':'#c0ab8d');
+    beam(g,topX,topY,bx,by,1.1,'#39382f');
   }
 }
 
@@ -25340,20 +25371,26 @@ function fencePanel(wood,width,variant){
   g.scale(3,3);
   const rand=mulberry32(171+variant);
   if(wood){
+    const sag=variant%5===0?2.6:rand()*1.3;
     for(const y of [10,22]){
-      g.save();g.translate(0,y);g.rotate((rand()-.5)*.026);
+      g.save();g.translate(0,y);g.rotate(sag/width);
       g.drawImage(lookoutBoard(9+variant,false),0,-1.5,width,3.4);g.restore();
     }
-    const count=Math.round(width/5.8);
+    const count=Math.round(width/5.8),repair=variant%3===0?Math.floor(rand()*count):-1;
+    c.pickets=[];
     for(let i=0;i<count;i++){
       const x=i*width/count+rand()*.9,w=width/count*(.56+.32*rand());
-      const top=1+rand()*5.2,bottom=height-rand()*2,lean=(rand()-.5)*.09;
+      const fresh=i===repair;
+      const top=fresh?1.5:2+rand()*6+(variant%5===0 && i===count-2?5:0);
+      const bottom=height-rand()*2,lean=fresh?0:(rand()-.5)*.13;
+      c.pickets.push({x:x+w/2,w,top});
       g.save();g.translate(x,top);g.rotate(lean);
       g.beginPath();g.moveTo(0,1.5);g.lineTo(w*.32,0);g.lineTo(w*.84,rand()*1.4);
       g.lineTo(w,2);g.lineTo(w,bottom-top);g.lineTo(.4,bottom-top-.7);g.closePath();g.clip();
       g.rotate(Math.PI/2);
       const grain=lookoutBoard(variant*7+i,i%4===1);
       g.drawImage(grain,16+i,1,149,23,0,-w,bottom-top,w);
+      if(fresh){g.fillStyle='#b5a38462';g.fillRect(0,-w,bottom-top,w);}
       g.restore();
     }
     g.save();g.translate(1,0);g.rotate(Math.PI/2);
@@ -25373,8 +25410,9 @@ function buildRaisedScenery(){
     const count=Math.ceil(len/(wood?43:52)),span=len/count;
     for(let i=0;i<count;i++){
       const x=f.x+(vertical?f.w/2:(i+.5)*span),y=f.y+(vertical?(i+.5)*span:f.h/2);
-      const panel=fencePanel(wood,Math.ceil(span),i%4);
-      raisedScenery.push({panel,wood,vertical,span,x,y,depth:y,underDeck:f.underDeck});
+      const variant=wood?Math.floor(hash2(Math.round(x),Math.round(y))*32):i%4;
+      const panel=fencePanel(wood,Math.ceil(span),variant);
+      raisedScenery.push({panel,variant,wood,vertical,span,x,y,depth:y,underDeck:f.underDeck});
     }
   }
   for(const o of objs)if(o.k==='crate' || o.k==='openLeaf' || o.k==='roomFitting' || o.k==='partition' || o.k==='pumpMachinery' || o.k==='waypost' || o.k==='waterMain'){
@@ -25423,16 +25461,27 @@ function paintRaisedScenery(g,p,mapView){
     beam(g,footX-.7,footY-1,footX+sx-.7,footY+dy,1,p.wood?'#978774':'#99978a');
     shoreEllipse(g,footX,footY+.4,3.5,1.5,'#8e97998f',.13);
     g.save();g.globalAlpha=.72;
-    snowDrift(g,footX-.8,footY+.9,4,1.7,-.08,9);
+    const drift=p.wood?p.variant:9;
+    snowDrift(g,footX-.8,footY+.9,p.wood?3+drift%6:4,p.wood?1.6+(drift%4)*.4:1.7,-.08,drift);
     if(p.wood)snowDrift(g,footX+vx*d*.92,footY+vy*d*.92+.7,6,1.65,p.vertical?1.28:-.16,15);
     g.restore();
     const x=p.x-vx*d,y=p.y-vy*d;
     // The actual top-down timber and wire cutouts retain the fence thickness
     // when the raised face is edge-on to the camera.
     g.save();g.translate(x+sx,y+dy+1);if(p.vertical)g.rotate(Math.PI/2);
-    const id=p.wood?'c1_fence_picket':'c1_fence_mesh';
-    const art=ART.m.sprites[id],[ax,ay,aw,ah]=art.rect;
-    g.drawImage(ART.images[art.atlas],ax,ay,aw,ah,0,-1.6,p.span+.15,p.wood?4.1:3.2);
+    if(p.wood){
+      // End grain follows the actual board heights, including edge-on runs.
+      const n=p.vertical?dy:sx,m=p.vertical?-sx:dy;
+      for(const picket of p.panel.pickets){
+        const t=picket.top/30;
+        const u=picket.x*p.span/Math.ceil(p.span)-n*t,v=-m*t-1;
+        g.fillStyle='#746b59';g.fillRect(u-picket.w/2,v-1.15,picket.w,2.3);
+        beam(g,u-picket.w/2,v-.85,u+picket.w/2,v-.85,.65,'#aba191');
+      }
+    }else{
+      const art=ART.m.sprites.c1_fence_mesh;
+      g.drawImage(ART.images[art.atlas],...art.rect,0,-1.6,p.span+.15,3.2);
+    }
     g.restore();
     return;
   }
@@ -25445,7 +25494,7 @@ function paintRaisedScenery(g,p,mapView){
       const [u,v]=raisedOffset(...point,p.height,mapView);point[0]+=u;point[1]+=v;
     }
     if(o.piers)for(const x of o.piers)pipePier(g,x,p.y,mapView);
-    supplyPipe(g,...a,...b,false);
+    supplyPipe(g,...a,...b,false,Math.max(o.w,o.h));
     if(o.piers)for(const x of o.piers){
       const [ox,oy]=raisedOffset(x,p.y,p.height,mapView);
       beam(g,x+ox,p.y+oy-3.5,x+ox,p.y+oy+4.1,2.6,'#4b4238');
@@ -25486,20 +25535,25 @@ function paintRaisedScenery(g,p,mapView){
     for(const [u,v] of [[1,1],[w-2,1],[1,h-2],[w-2,h-2]]){
       beam(g,x+u,y+v,x+u+dx,y+v+dy,2.7,'#514b3e');
     }
+    const stack=(Math.floor(x/(3*T))+Math.floor(y/(3*T)))%4;
     for(const t of [.12,.53,.96]){
       const sx=x+dx*t,sy=y+dy*t;
-      const wood=lookoutBoard(11,false);
+      const wood=lookoutBoard(5+stack*3+Math.round(t*6),false);
       g.save();g.translate(sx+(vertical?w:0),sy);
       if(vertical)g.rotate(Math.PI/2);
       const length=vertical?h:w,depth=vertical?w:h;
       g.drawImage(wood,0,0,length,depth);
+      if(t<.96){g.fillStyle='#312a244a';g.fillRect(0,0,length,depth);}
       beam(g,0,depth-1,length,depth-1,2,'#584c3c');
       beam(g,0,depth-2,length,depth-2,.8,'#9e9078');
-      // Two trays of contents from the original photographed shelving unit.
-      if(t<.96)g.drawImage(ART.images.roomFittings,130,21,85,43,2,2,length-4,depth-5);
-      else{
-        const [ax,ay,aw,ah]=roomFittings.files[0];
-        g.drawImage(ART.images.roomFittings,ax,ay,aw,ah,length*.44,2,length*.42,depth*.47);
+      // Leave some boards bare and group the stores against one side.
+      const tier=t<.5?0:t<.9?1:2,load=(stack+tier)%4;
+      if(load){
+        const bundle=load===2,width=length*(bundle?.52:.40),height=depth*(bundle?.53:.58);
+        const u=(length-width)*(load===1?.12:bundle?.64:.83),v=(depth-height)*.56;
+        shoreEllipse(g,u+width*.52,v+height*.68,width*.51,height*.34,'#302b2470');
+        if(load===3)g.drawImage(district.images.caseLid,u,v,width,height);
+        else g.drawImage(ART.images.roomFittings,...roomFittings[bundle?'sack':'files'][0],u,v,width,height);
       }
       g.restore();
     }
@@ -25672,6 +25726,18 @@ function paintCutWall(g,p,mapView){
   }
   for(const [a,b,c,d] of edges){
     const [u,v]=raisedOffset(a,b,height,mapView),[s,t]=raisedOffset(c,d,height,mapView);
+    if(o.plan){
+      // The cut exposes a narrow inner lip around the room plan and its windows.
+      const len=Math.hypot(c-a,d-b),nx=(b-d)/len,ny=(c-a)/len;
+      const wood=o.material==='timber';
+      beam(g,a+u+nx*2.1,b+v+ny*2.1,c+s+nx*2.1,d+t+ny*2.1,1.9,wood?'#aa92784b':'#aaa2913e');
+      for(let i=9;i<len-3;i+=23){
+        const q=hash2(Math.round(a+i),Math.round(b)),reach=2+q*3;
+        const at=(i+q*10)/len;
+        const px=a+u+(c+s-a-u)*at,py=b+v+(d+t-b-v)*at;
+        beam(g,px+nx,py+ny,px+nx*reach-ny,py+ny*reach+nx,.6,wood?'#4e403877':'#48443e83');
+      }
+    }
     beam(g,a+u,b+v,c+s,d+t,.85,c>a?'#a29d91':'#514c43');
   }
 }
@@ -27044,25 +27110,42 @@ function preparePumpArt(){
   c.getContext('2d').drawImage(ART.images[s.atlas],...s.rect,0,0,w,h);
   district.images.pumpMotor=c;
 }
-function supplyPipe(g,x1,y1,x2,y2,shadow=true){
-  const length=Math.hypot(x2-x1,y2-y1);
+// Bake frost, worn paint and flange stains in pipe coordinates. Camera projection
+// stretches the completed surface without moving the collars along the main.
+const pipeSurfaces=new Map();
+function supplyPipe(g,x1,y1,x2,y2,shadow=true,worldLength=Math.hypot(x2-x1,y2-y1)){
+  const length=Math.hypot(x2-x1,y2-y1),span=Math.max(1,Math.round(worldLength));
+  let skin=pipeSurfaces.get(span);
+  if(!skin){
+    skin=winterCanvas(span*3,39);
+    const b=skin.getContext('2d'),metal=district.images.mainPipe;
+    b.scale(3,3);
+    const bays=Math.max(1,Math.round(span/87)),bay=span/bays;
+    for(let i=0;i<bays;i++){
+      b.save();b.translate(i*bay,0);
+      if(i%2){b.translate(bay,0);b.scale(-1,1);}
+      // Take one sleeve and the straight barrel between it and the next sleeve.
+      const start=i%2?.29:.105;
+      b.drawImage(metal,metal.width*start,0,metal.width*.61,metal.height,0,.4,bay,12);
+      b.restore();
+    }
+    b.globalCompositeOperation='source-atop';
+    const glaze=b.createLinearGradient(0,0,0,13);
+    glaze.addColorStop(0,'#838c8db3');glaze.addColorStop(.42,'#65717454');glaze.addColorStop(1,'#3e433e6b');
+    b.fillStyle=glaze;b.fillRect(0,0,span,13);
+    const grain=mulberry32(span+918);
+    for(let i=0;i<bays;i++){
+      const joint=(i+.18)*bay;
+      for(let j=0;j<8;j++){
+        const u=joint+(grain()-.5)*6,v=3.6+grain()*2;
+        beam(b,u,v,u+.3,v+1+grain()*4,.45+grain()*.65,'#90664988');
+      }
+    }
+    pipeSurfaces.set(span,skin);
+  }
   if(shadow)beam(g,x1+2,y1+4,x2+2,y2+4,9,'#49515766');
   g.save();g.translate(x1,y1);g.rotate(Math.atan2(y2-y1,x2-x1));
-  const barrel=g.createLinearGradient(0,-5,0,5);
-  for(const [v,c] of [[0,'#444e50'],[.20,'#b3bdbc'],[.36,'#819192'],[.62,'#626e6d'],[1,'#343c3e']])barrel.addColorStop(v,c);
-  g.fillStyle=barrel;g.fillRect(0,-5,length,10);
-  beam(g,0,-3.6,length,-3.6,.8,'#c8d1cf');
-  const grain=mulberry32(918);
-  for(let u=2;u<length-2;u+=3+grain()*8){
-    const y=grain()*7-3.5;
-    g.fillStyle=y<0?'#d4d7cb48':'#634d3d60';
-    g.fillRect(u,y,1+grain()*3,.6);
-  }
-  for(let u=22;u<length-5;u+=78){
-    g.fillStyle='#41494a';g.fillRect(u,-5.7,3.8,11.4);
-    g.fillStyle='#9aa5a3';g.fillRect(u+.6,-5.7,1.1,10.6);
-  }
-  g.restore();
+  g.drawImage(skin,0,-6.5,length,13);g.restore();
 }
 function pipePier(g,x,y,mapView){
   const [sx,sy]=raisedOffset(x,y,13,mapView);
