@@ -1275,7 +1275,7 @@ html[data-station-view="bridge"] #title.start{--signal-scene:var(--station-bridg
 .berezki #pause-card .start-name{display:none}
 .berezki #pause-card .pause-caption{font-size:clamp(24px,2.8vw,43px);letter-spacing:.04em}
 .berezki :is(#title.start,#ov.pause-open) .start-nav{display:grid;gap:2px;border:0;text-align:left}
-.berezki :is(#title.start,#ov.pause-open) .start-nav button,.berezki #ov.pause-open .pause-help,.berezki .start-level summary{
+.berezki :is(#title.start,#ov.pause-open) .start-nav button,.berezki #ov.pause-open .pause-help{
   position:relative;isolation:isolate;box-sizing:border-box;display:flex;align-items:center;min-height:44px;padding:8px 14px;
   border:0;border-radius:0;box-shadow:none;background:none;color:#eeeade;text-align:left;
   font:700 clamp(18px,1.65vw,26px)/1.15 "Arial Narrow","Roboto Condensed",Arial,sans-serif;
@@ -1291,15 +1291,10 @@ html[data-station-view="bridge"] #title.start{--signal-scene:var(--station-bridg
 }
 .berezki .start-nav:has(button:enabled:is(:hover,:focus-visible)) .start-primary:not(:hover,:focus-visible){color:#eeeade;text-shadow:0 1px 4px #111820}
 .berezki .start-nav:has(button:enabled:is(:hover,:focus-visible)) .start-primary:not(:hover,:focus-visible):before{opacity:0}
-.berezki .start-level{order:1;margin-top:8px}
-.berezki .start-level summary,.berezki #ov.pause-open .pause-help{color:#c2cbc9;font:500 15px/1.2 monospace}
-.berezki .start-level summary:before{content:"";border:4px solid transparent;border-left-color:currentColor}
-.berezki .start-level[open] summary:before{transform:rotate(90deg)}
-.berezki .start-level summary::-webkit-details-marker{display:none}
-.berezki .start-level .difficulty-label,.berezki .start-level .difficulty-note{padding:3px 14px;background:#101b21cf}
+.berezki #ov.pause-open .pause-help{color:#c2cbc9;font:500 15px/1.2 monospace}
 .berezki #ov.pause-open .pause-help{position:static;align-self:flex-start}
 .berezki :is(#title.start,#ov.pause-open) button:disabled{opacity:.58;pointer-events:none}
-.berezki #ov.pause-open .pause-help:focus-visible,.berezki .start-level summary:focus-visible{outline:1px solid #e1cc9f}
+.berezki #ov.pause-open .pause-help:focus-visible{outline:1px solid #e1cc9f}
 .berezki #title.start:has(#bootlog){align-items:flex-end;justify-content:flex-start;background-image:linear-gradient(0deg,#0a131bd6,transparent 40%),var(--signal-scene)}
 .berezki #title.start .menu-card:has(#bootlog){background:none;box-shadow:none;border:0;gap:8px;width:auto;margin:0 0 1.5vh;padding:8px}
 .berezki #title.start #bootlog{
@@ -3301,11 +3296,12 @@ function radioNews(t, urgent = false) {
   if (radioNotice(t, urgent)) { news(t); play('pda'); }
 }
 
-const DIFFICULTIES = {
+const normalDifficulty = {name:'Средний', note:'Торговцы берут дороже, патроны приходится экономить. Обычный урон.',
+    buy:1.12, income:.88, loot:.82, incoming:BEREZKI ? .9 : 1, spread:1};
+const DIFFICULTIES = BEREZKI ? {normal:normalDifficulty} : {
   rookie: {name:'Новичок', note:'Больше припасов, выгодная торговля. Легче попасть и пережить ранение.',
     buy:.8, income:1.20, loot:1.40, incoming:.65, spread:.75},
-  normal: {name:'Средний', note:'Торговцы берут дороже, патроны приходится экономить. Обычный урон.',
-    buy:1.12, income:.88, loot:.82, incoming:1, spread:1},
+  normal:normalDifficulty,
   hard: {name:'Сложный', note:'Патронов меньше, снаряжение дороже. Противники бьют сильнее.',
     buy:1.25, income:.80, loot:.75, incoming:1.25, spread:1.10},
   master: {name:'Мастер', note:'Скудная добыча, дорогой ремонт и низкий заработок. Ошибки в бою обходятся дорого.',
@@ -3315,6 +3311,9 @@ function difficultyKey(id) {
   return Object.prototype.hasOwnProperty.call(DIFFICULTIES,id) ? id : 'normal';
 }
 function rules() { return DIFFICULTIES[difficultyKey(S?.difficulty)]; }
+function itemBasePrice(id){
+  return (BEREZKI?winterTuning.prices[id]:null) ?? ITEMS[id].price;
+}
 const purchaseCost = base => Math.ceil(base*rules().buy-1e-8);
 const earnings = base => Math.round(base*rules().income);
 const supplyCount = count => Math.max(1,Math.round(count*rules().loot));
@@ -4166,7 +4165,7 @@ function hurt(e, dmg, src, ang, shot, meleeHit=false) {
     if (e.sosFoe && S.sos && S.sos.act && S.sos.act.id === e.sosFoe) S.flags.sosAssist = e.sosFoe;
   }
   if (e === P) {
-    if (src?.kind && src!==P) dmg*=rules().incoming;
+    if (src?.kind && src!==P) dmg *= rules().incoming;
     dmg *= 1 - def(); hurtFlash = Math.min(0.6, hurtFlash + 0.35); play('hurt'); shake(4);
     if (src && src.x !== undefined) { HURTDIR.push({ a: Math.atan2(src.y - P.y, src.x - P.x), life: 1.2 }); if (HURTDIR.length > 6) HURTDIR.shift(); }
     if (src && src.alive !== undefined && S.bleed < 3 && chance(src.kind === 'dog' ? 0.4 : 0.3 - def())) { S.bleed++; msg(S.bleed > 1 ? 'Сильное кровотечение! Перевяжись.' : 'Кровотечение. Бинт его остановит.', 'bad'); }
@@ -4233,6 +4232,7 @@ function dropBody(e,identified=false,dry=false) {
   const trophy = MUTANT_TROPHIES[e.kind];
   if(BEREZKI&&e.species){loot[e.species==='wolf'?'wolfHide':'deerHide']=1;if(e.species==='deer')loot.antler=1;}
   else if (trophy) loot[trophy] = 1;
+  else if (BEREZKI && e.kind==='human') Object.assign(loot,winterBodyPockets(e));
   else {
     if (e.money) loot.money = e.money;
     Object.keys(e.inv || {}).forEach(k => loot[k] = e.inv[k]);
@@ -10173,7 +10173,7 @@ function merchantRisk(){
 function tradeStock(e) {
   if(BEREZKI&&e?.service)return serviceStock(e);
   if (e) return Object.keys(e.inv).filter(id => ITEMS[id] && e.inv[id]>0 && !(BEREZKI && winterWorkwear[id])).map(id => ({
-    id,q:1,p:Math.max(purchaseCost((ITEMS[id].price ?? ITEMS[id].sell ?? 1)*gearRetail(id)*(S.rep>=20?1.1:1.3)),sellPrice(id,false)+1),c:e.inv[id],cond:isGun(id)?vendorGun(e,id,0).cond:null
+    id,q:1,p:Math.max(purchaseCost((itemBasePrice(id) ?? ITEMS[id].sell ?? 1)*gearRetail(id)*(S.rep>=20?1.1:1.3)),sellPrice(id,false)+1),c:e.inv[id],cond:isGun(id)?vendorGun(e,id,0).cond:null
   }));
   return STOCK.map(s=>({...s,p:purchaseCost(s.p*gearRetail(s.id)*merchantRisk()),c:99,cond:isGun(s.id)?TRADER_WCOND:null}));
 
@@ -13667,6 +13667,14 @@ function paintMotionHuman(target,e,opacity){
     if(BEREZKI && g.sole?.side===sign && !balance && !ground && !pull && !search &&
        !care && !landing && !personal && !gesture && !shore && !shared && !e.iceGliding){
       pinWinterSole(e,g,foot,weightShift-2*corner,sway);
+    }
+    if(action?.findContact){
+      // A low lunge keeps the trailing knee behind the shoulders. Beyond
+      // arm's reach take two short steps before settling at the opening.
+      const distance=action.approach,phase=Math.PI*distance/10;
+      const weight=Math.sin(Math.PI*action.k);
+      foot[1]+=weight*sign*3.1*Math.sin(phase)-Math.min(distance,5)*(sign<0?1:.4);
+      foot[2]+=weight*.65*Math.max(0,sign*Math.cos(phase));
     }
     if(journey)journeyBoot(journey,foot,sign);
     const spread=sign*(4.6+low);
@@ -17394,7 +17402,7 @@ function openTrade(e) {
 function sellPrice(id,toNpc=false) {
   const it=ITEMS[id];
   if (it.sell!==undefined) return earnings(Math.floor(it.sell*(toNpc ? .8 : 1)));
-  return Math.max(1,earnings(Math.floor((it.price || 0)*(toNpc ? .5 : .35))));
+  return Math.max(1,earnings(Math.floor((itemBasePrice(id) || 0)*(toNpc ? .5 : .35))));
 }
 function openLoot(o) {
   if (!cacheFieldQuiet(o)) {
@@ -18314,6 +18322,16 @@ if (window.matchMedia && matchMedia('(pointer: coarse)').matches) setTouch(true)
 /* ===================== заставка и смерть ===================== */
 const title = { open: true, el: $('title'), name: document.querySelector('#tcard .start-name') };
 function newGameControls(nav,label,buttonClass,initialLevel='normal') {
+  function start(level){
+    audioInit();applyState(freshS(level));
+    if(panel)closePanel();
+    if(title.open)hideTitle();
+    intro();
+  }
+  if(BEREZKI){
+    nav.appendChild(btn(buttonClass,label,()=>start('normal')));
+    return;
+  }
   const group=el('div','new-campaign'), field=el('label','difficulty-label','Сложность новой игры');
   const select=el('select'), note=el('p','difficulty-note');
   for (const [id,level] of Object.entries(DIFFICULTIES)) {
@@ -18326,20 +18344,7 @@ function newGameControls(nav,label,buttonClass,initialLevel='normal') {
   const describe=()=>{ note.textContent=DIFFICULTIES[select.value].note; };
   select.onchange=describe; describe();
   field.append(select);
-  const startButton=btn(buttonClass,label,()=>{
-    audioInit(); applyState(freshS(select.value));
-    if (panel) closePanel();
-    if (title.open) hideTitle();
-    intro();
-  });
-  if (BEREZKI && !panel && title.el.classList.contains('start')) {
-    const choices=el('details','start-level');
-    const summary=el('summary','','Сложность · '+DIFFICULTIES[select.value].name);
-    select.addEventListener('change',()=>{summary.textContent='Сложность · '+DIFFICULTIES[select.value].name;});
-    choices.append(summary,field,note);
-    nav.append(startButton,choices);
-    return;
-  }
+  const startButton=btn(buttonClass,label,()=>start(select.value));
   group.append(field,note,startButton);
   nav.append(group);
 }
@@ -18495,6 +18500,55 @@ window.__zBig = { railLayout: () => ({sidings, lesserMainTrack, freightDecks}), 
 window.__z = { resetInput: resetInput, rc: { mk: { mkHuman, mkDog, mkBoar, mkSucker }, g3: () => ({ ready: G3_READY(), skin: P ? g3Skin(P) : null }), q5, q3c, gensetUse, pickUp, wolfRC1Opts, exitUse, benchOpts, sosFoeAI, muzzlePoint, actorPose, hurt, sheltered, GFX, g7: { G3, portraitFor, itemIcon, G7, GAIT, RIGS, BODYFX, weaponLocal, localToWorld, g7Muzzle, rayWall, rayCircle, shotTrace, fire, rigActive, g7Fresh, g7Tick, qaRig, ballOff, WP, get tracers() { return tracers; }, get flashes() { return flashes; }, opq, T } }, seed: n => { Math.random = mulberry32(n); }, gfxSnap: () => ({ arts, ANOM0, NPCDEF, DOGDEF, CACHES, HOUSES }), map: { fieldProps, collide, moveE, goTo, los, LOC, LOCATIONS, ANOM0, objs, nav, MW, openBarrier, buildGrids, MAP_ID, MAP_VERSION, drawMapTo }, openLoot: openLoot, clearMsgs: () => { MSGS.length = 0; radioQueue.length = 0; }, reveal: reveal, get WX() { return WX; }, cam: cam, openTrade: openTrade, openPanel: openPanel, refresh: refresh, PDA_TABS2: PDA_TABS2, dialog: dialog, cardOf: cardOf, save: save, loadSave: loadSave, loc: { LOCATIONS, locAnchors, locPt, MAP_VERSION }, plus: { simRest, restLabel, trackedTarget, restBlock, REST, freeTile, get SOS_SPOTS() { return SOS_SPOTS; }, jobCancel, finishEncounter, advanceWorldTime, restPreview, jobOpts, dynSnapshot, jobOffers, jobTake, jobTurnIn, jobReady, hireOpts, restAtFire, sosTick, mkSucker, traderOpts, wolfPlusOpts, qTargets, qList }, get art() { return !!ART; }, goThrough: goThrough, get S() { return S; }, get P() { return P; }, get ents() { return ents; }, IN: IN, update: update, interact: interact, talkTrader: talkTrader, applyState: applyState, freshS: freshS, hideTitle: hideTitle, get panel() { return panel; }, closePanel: closePanel, findPath: findPath, get near() { return G.near; } };
 /* мост: тип открытой панели для стилей */
 (function(){ const oldHUD = hud; hud = function(dt){ oldHUD(dt); ov.dataset.kind = panel ? panel.kind : ''; }; })();
+
+// Winter campaign tuning. Map objects supply a source type, never a settlement name.
+const winterTuning = {
+  prices:{bread:28, sausage:45, cans:65, bandage:45, medkit:165, tea:50, coffee:75, a9:6, a12:14},
+  sprint:12, recovery:13, walkRecovery:6,
+  loot:{
+    metal:[['a9',43],['a12',10],['bandage',18],['medkit',5],['wire',9],[null,15]],
+    pack:[['cans',18],['bread',16],['bandage',15],['matches',12],['wood',8],['tea',6],['medkit',3],['buckle',2],[null,20]],
+    crate:[['bread',20],['bandage',17],['cans',13],['wood',18],['wire',17],['matches',5],[null,10]]
+  },
+  rolls:2, shelfRolls:1, pistolRounds:[3,6], pocketCash:[12,48]
+};
+
+function rollFinds(source, shelfChoices){
+  const shelf=source==='shelf';
+  const table=winterTuning.loot[source];
+  const loot={};
+  for(let n=ri(1,shelf?winterTuning.shelfRolls:winterTuning.rolls); n>0; n--){
+    let id;
+    if(shelf)id=shelfChoices[ri(0,shelfChoices.length-1)];
+    else {
+      let pick=Math.random()*100;
+      for(const [item,weight] of table){
+        pick-=weight;
+        if(pick<0){id=item;break;}
+      }
+    }
+    if(!id)continue;
+    let count=1;
+    if(id==='a9')count=ri(...winterTuning.pistolRounds);
+    if(id==='a12')count=ri(1,2);
+    if(id==='matches')count=5;
+    loot[id]=(loot[id]||0)+count;
+  }
+  return loot;
+}
+
+function winterBodyPockets(e){
+  const loot=e.service?{}:{...e.inv};
+  const cash=Math.min(e.money||0,ri(...winterTuning.pocketCash));
+  if(cash>0)loot.money=cash;
+  const weapon=WP[e.wpn];
+  if(weapon?.ammo){
+    loot[e.wpn]=(loot[e.wpn]||0)+1;
+    const rounds=clamp(e.mag||0,0,weapon.mag);
+    if(rounds)loot[weapon.ammo]=(loot[weapon.ammo]||0)+rounds;
+  }
+  return loot;
+}
 
 // Expedition supplies and weather use the same game clock as the saved world.
 const winterSupplies={
@@ -18745,11 +18799,11 @@ function winterScreenEffects(toScreen){
 function winterExert(dt,moving,sprint,attempt,depth){
   const deep=depth>.35;
   if(sprint||attempt&&moving&&deep&&!P.winded){
-    P.st=Math.max(0,P.st-dt*21*(ITEMS[S.armor]?.staminaCost??1)*exertion(weight())*(1+1.9*depth));if(P.st===0)P.winded=true;
+    P.st=Math.max(0,P.st-dt*winterTuning.sprint*(ITEMS[S.armor]?.staminaCost??1)*exertion(weight())*(1+1.9*depth));if(P.st===0)P.winded=true;
     if(heroPauses && !P.st && !sprint)spentRun=true; // Pushing through deep snow.
     P.heavyBreath=3.5;
   }else{
-    P.st=Math.min(100,P.st+dt*(moving?(deep?0:7):17)*(S.food>0?1:.32));
+    P.st=Math.min(100,P.st+dt*(moving?(deep?0:winterTuning.walkRecovery):winterTuning.recovery)*(S.food>0?1:.32));
     P.heavyBreath=Math.max(0,(P.heavyBreath||0)-dt);
   }
   if(P.winded&&P.st>=20)P.winded=false;
@@ -20115,11 +20169,12 @@ function chooseFireSite(){
 const hearthTiming={
   strike:{contact:3,end:3.52}, fuel:{contact:1.26,end:1.72}, snow:{contact:1.52,end:2.05}
 };
+function hasPostReserve(f){return f===FIRE && S.flags.flatStory?.stage==='fire' && S.flags.flatStory.postReserve;}
 function strikeFire(f){startHearthAction(f,'strike');}
 function startHearthAction(f,kind){
   if(groundAction || (layingFire && !layingFire.done) || !P.alive || P.jumpT>0 || draggedBody)return;
   if(!canReachFire(f) || !(S.flags.campfires?.includes(f) || (f===FIRE && S.flags.flatStory?.stage==='fire')))return;
-  if(kind==='strike' && !cnt('matches')){msg('Спички закончились.','bad');return;}
+  if(kind==='strike' && !cnt('matches') && !hasPostReserve(f)){msg('Спички закончились.','bad');return;}
   if(kind==='fuel' && !cnt('wood')){msg('Нужна стопка сухих дров.','bad');return;}
   layingFire={f,kind,x:P.x,y:P.y,angle:P.ang,t:0,struck:false,done:false};
 }
@@ -20143,8 +20198,9 @@ function tickFieldFire(dt){
   }
   if(a.t>.54 && dE(P,f)>26){layingFire=null;msg('Подойди ближе к костру.');return;}
   if(a.kind==='strike' && !a.struck && a.t>=1.5){
-    if(!cnt('matches') || !f.unburnt){layingFire=null;return;}
-    take('matches',1);a.struck=true;a.caught=Math.random()<.8;
+    if((!cnt('matches') && !hasPostReserve(f)) || !f.unburnt){layingFire=null;return;}
+    if(cnt('matches'))take('matches',1);
+    a.struck=true;a.caught=Math.random()<.8;
     play(a.caught?'fireMatch':'matchFail',f.x,f.y);save(true);
   }
   const timing=hearthTiming[a.kind];
@@ -21767,12 +21823,12 @@ const winterPeople=[
   ['shoreChief','Лука',403.8,101.9,'староста посёлка','leader']
 ];
 const winterOrders={
-  kmSeller:['Подкладки для смены','lining',2,'Вещевой склад на военной базе',260],
-  baseSeller:['Запас для караула','matches',5,'Брошенные рюкзаки вдоль дорог',98],
-  baseChief:['Мех для разведчиков','wolfHide',2,'Лес за разрушенной базой',510],
-  flatChief:['Чай для дежурных','tea',2,'Столы в заселённых домах',180],
-  shoreSeller:['Связка на растопку','wood',1,'Заброшенные квартиры в Берёзках',90],
-  shoreChief:['Оленьи рога','antler',1,'Лесные поляны вдали от посёлка',200]
+  kmSeller:['Подкладки для смены','lining',2,'Вещевой склад на военной базе',160],
+  baseSeller:['Запас для караула','matches',5,'Брошенные рюкзаки вдоль дорог',20],
+  baseChief:['Мех для разведчиков','wolfHide',2,'Лес за разрушенной базой',220],
+  flatChief:['Чай для дежурных','tea',2,'Столы в заселённых домах',100],
+  shoreSeller:['Связка на растопку','wood',1,'Заброшенные квартиры в Берёзках',35],
+  shoreChief:['Оленьи рога','antler',1,'Лесные поляны вдали от посёлка',85]
 };
 const winterStaples=['medkit','bandage','bread','sausage','cans','tea','coffee','wood','matches','a9','a12'];
 function flatShop(e){return e?.sid==='flatChief' || e?.sid==='tamara';}
@@ -21785,7 +21841,7 @@ function winterStockIds(e){
 function serviceStock(e){
   return winterStockIds(e).filter(id=>!flatShop(e)||e.inv[id]>0).map(id=>{
     const q=id==='matches'?5:ITEMS[id].ammo?10:1,cond=isGun(id)?vendorGun(e,id).cond:null;
-    return {id,q,cond,c:flatShop(e)?e.inv[id]:99999,p:Math.max(1,Math.ceil(q*(ITEMS[id].price||1)*(cond==null?1:cond/100)))};
+    return {id,q,cond,c:flatShop(e)?e.inv[id]:99999,p:Math.max(1,Math.ceil(q*(itemBasePrice(id)||1)*(cond==null?1:cond/100)))};
   });
 }
 function winterPeopleRestore(){
@@ -22338,29 +22394,16 @@ function wildSprite(e,dead){
   g.restore();
 }
 
-const metalFinds=[['a9',50],['bandage',20],['medkit',10],['wire',10],[null,10]];
-const packFinds=[['cans',30],['bandage',25],['matches',5],[null,15],['wood',10],['medkit',5],['buckle',10]];
-function rollFinds(table){
-  const loot={};
-  for(let n=ri(1,3);n>0;n--){
-    let value=Math.random()*100;
-    for(const [id,weight] of table){
-      value-=weight;if(value>=0)continue;
-      if(id)loot[id]=(loot[id]||0)+(id==='matches'?5:id==='a9'?ri(3,9):1);
-      break;
-    }
-  }return loot;
-}
 function restoreFinds(){
   const records=S.flags.fieldFinds||={};
-  function site(key,x,y,type,table){
-    const f=records[key]||={x,y,type,loot:rollFinds(table)};
+  function site(key,x,y,type,shelfChoices){
+    const f=records[key]||={x,y,type,loot:rollFinds(type==='loose'?'shelf':type,shelfChoices)};
     Object.assign(f,{x,y}); // Fixed sites keep their stored contents when the layout changes.
     f.name=type==='metal'?'Металлический ящик':type==='pack'?'Брошенный рюкзак':'Припасы';
     f.stash='winter-find-'+key;
   }
   for(const [key,x,y,type] of [['post',253.55,459.30,'metal'],['store',249,479.72,'metal'],['gate',417.18,285.73,'metal'],['trail',261.85,330.81,'pack'],['lake',383.15,97.15,'pack'],['pump',175.5,351.45,'pack'],['west',132,144.32,'pack']])
-    site(key,x*T,y*T,type,type==='metal'?metalFinds:packFinds);
+    site(key,x*T,y*T,type);
   for(const f of Object.values(records)){
     if(f.type!=='loose')objs.push({k:'winterFindFoot',x:f.x-9,y:f.y-6,w:18,h:12,solid:1});
   }
@@ -22369,7 +22412,7 @@ function restoreFinds(){
     if(!shelf)continue;
     const home=r.block==='living'||shoreHomes.some(h=>h.room===r)||r===fishingRoom;
     const choices=home?['cans','bread','tea','coffee']:['bandage','cans','wood','matches','wire'];
-    const key='shelf-'+r.x+'-'+r.y;site(key,shelf.x+shelf.w*.5,shelf.y+shelf.h*.85,'loose',choices.map(id=>[id,100/choices.length]));
+    const key='shelf-'+r.x+'-'+r.y;site(key,shelf.x+shelf.w*.5,shelf.y+shelf.h*.85,'loose',choices);
     if(r===baseRooms[2]||r===westStore){const f=records[key];if(!f.liningsPlaced){f.loot.lining=2;f.liningsPlaced=true;}}
   }
 }
@@ -22385,7 +22428,7 @@ function findChoices(cand){
 }
 function visibleFinds(inView){
   return Object.values(S.flags.fieldFinds).filter(f=>inView(f.x,f.y,36))
-    .map(f=>({find:f,depth:f.y+(f.type==='loose'?8:3)}));
+    .map(f=>({find:f,depth:heroMove?.find && heroMove.o===f?Math.min(f.y+3,P.y-.1):f.y+(f.type==='loose'?8:3)}));
 }
 // Longest dimension on the ground, in world pixels. Selection still uses the reach of the hand.
 const fieldSizes={medicalCase:30,wood:20,matches:5.5,buckle:6,wire:9,candle:8,a9:8,bandage:8,medkit:12,
@@ -22467,19 +22510,13 @@ function restingPack(g,x,y,heading,leaning,snow){
   g.restore();
 }
 function drawFindPack(g,f){
-  const room=winterFloor(f.x,f.y);
-  // Test actual wall tiles so an open doorway never props up a pack.
-  if(room){
-    for(const [nx,ny] of [[0,-1],[1,0],[0,1],[-1,0]]){
-      const tile=tAt(Math.floor((f.x+nx*12)/T),Math.floor((f.y+ny*12)/T));
-      if(tile===CO || tile===BR){
-        restingPack(g,f.x,f.y,Math.atan2(nx,-ny),true,false);return;
-      }
-    }
+  const active=heroMove?.o===f && heroMove.find;
+  const mount=active || findPlacement(f);
+  restingPack(g,f.x,f.y,mount.angle,mount.shape==='wall',mount.snow);
+  if(active && active.open>0){
+    g.save();g.translate(f.x,f.y);g.rotate(mount.angle);
+    paintOpenPack(g,active);g.restore();
   }
-  const snow=!room && ['winterPacked','winterPowder'].includes(winterSurface(f.x,f.y));
-  const angle=(hash2(Math.floor(f.x),Math.floor(f.y))-.5)*1.9;
-  restingPack(g,f.x,f.y,angle,false,snow);
 }
 function drawWinterFind(f){
     if(f.type==='pack'){drawFindPack(ctx,f);return;}
@@ -22488,7 +22525,14 @@ function drawWinterFind(f){
     const im=fieldFindImage(id);
     if(!im)return;
     const w=loose?fieldItemSize(id)*im.width/Math.max(im.width,im.height):25,h=w*im.height/im.width;
-    groundShadow(ctx,f.x,f.y,w*.52,h*.44,0,1.4);ctx.drawImage(im,f.x-w/2,f.y-h/2,w,h);
+    groundShadow(ctx,f.x,f.y,w*.52,h*.44,0,1.4);
+    if(f.type==='metal' && heroMove?.o===f && heroMove.find?.open>0){
+      ctx.save();ctx.translate(f.x,f.y);paintOpenMetal(ctx,heroMove.find,im,w,h);ctx.restore();return;
+    }
+    ctx.drawImage(im,f.x-w/2,f.y-h/2,w,h);
+    if(f.type==='metal' && heroMove?.o===f && heroMove.find?.grip>0){
+      ctx.save();ctx.translate(f.x,f.y);metalClasps(ctx,heroMove.find);ctx.restore();
+    }
 }
 const fieldIconCache={};
 function fieldFindImage(id){
@@ -22532,7 +22576,7 @@ function resetWinterCrate(o){
     const site=crateWallSite(r,o,(r.x+rnd(1.5,r.w-1.5))*T,(r.y+rnd(1.5,r.h-1.5))*T);
     if(!site)continue;
     const {x,y}=site;
-    const loot=rollFinds([['bread',25],['bandage',25],['cans',20],['wood',10],['wire',20]]);
+    const loot=rollFinds('crate');
     Object.assign(o,{x:x-o.w/2,y:y-o.h/2,broken:false,looted:false,solid:1,loot,initialLoot:{...loot}});
     S.flags['broken_'+o.stash]=0;S.flags['st_'+o.stash]=0;S.flags['contents_'+o.stash]={...loot};if(S.flags.crateCleanup)delete S.flags.crateCleanup[o.stash];
     delete o.debrisOnSnow;
@@ -31069,6 +31113,7 @@ function inspectContainer(o,id){
   if(!heroHandsReady() || o.k==='body' || !Number.isFinite(o.x+o.y))return;
   const at={x:clamp(P.x,o.x,o.x+(o.w||0)),y:clamp(P.y,o.y,o.y+(o.h||0))};
   if(dE(at,P)>54)return;
+  if(o.type==='metal' || o.type==='pack'){beginFindSearch(o,id);return;}
   const high=['cabinet','cupboard','rack','desk'].includes(o.fitting) || o.k==='safe';
   const from=heroMove?.o===o?heroActionPose():null;
   beginHeroMove(id?'take':'search',{o,at,high,id,from:from?.k||0,startX:from?.hands?.[1]?.[0]??3});
@@ -31104,6 +31149,7 @@ function tickHeroActions(dt){
     if(panel)return;
   }
   a.t+=dt;
+  if(a.find){tickFindSearch(a);return;}
   if(a.pending && a.t>=.11){a.pending=false;play('click');}
   if(a.kind==='drop' && !a.landed && a.t>=a.land){
     a.landed=true;landingSound(a.id,a.at.x,a.at.y,0);
@@ -31123,6 +31169,7 @@ function heroActionPose(){
     return {kind:'pain',k,bend:.37*k,twist:.30*k,nod:.50*k,tuck:k,
       hands:free?[null,[-4.7,8.9]]:null};
   }
+  if(a.find)return findSearchPose(a);
   const {kind,t}=a;
   if(kind==='meal'||kind==='hands')return mealPose(a);
   if(kind==='lamp'){
@@ -31166,6 +31213,185 @@ function paintHeroAction(g,p){
   const s=item.size*fieldItemSize(item.id)/Math.max(im.width,im.height);
   g.save();g.translate(item.x,item.y);g.rotate(item.angle);
   g.drawImage(im,-im.width*s/2,-im.height*s/2,im.width*s,im.height*s);g.restore();
+}
+
+// The same local coordinates describe the opening and the glove that lifts it.
+function findPlacement(o){
+  if(o.type==='metal')return {shape:'metal',angle:0};
+  const room=winterFloor(o.x,o.y);
+  if(room){
+    for(const [nx,ny] of [[0,-1],[1,0],[0,1],[-1,0]]){
+      const tile=tAt(Math.floor((o.x+nx*12)/T),Math.floor((o.y+ny*12)/T));
+      if(tile===CO || tile===BR)return {shape:'wall',angle:Math.atan2(nx,-ny)};
+    }
+  }
+  return {shape:'flat',angle:(hash2(Math.floor(o.x),Math.floor(o.y))-.5)*1.9,
+    snow:!room && ['winterPacked','winterPowder'].includes(winterSurface(o.x,o.y))};
+}
+function beginFindSearch(o,id){
+  const current=heroMove;
+  if(current?.find && current.o===o){
+    const f=current.find;
+    if(f.closing){
+      f.resume={t:current.t,open:f.open,reach:f.reach,grip:f.grip};
+      f.closing=null;
+    }
+    if(id){
+      current.id=id;current.kind='take';f.pickAt=current.t;f.returnAt=null;
+    }
+    return;
+  }
+  const mount=findPlacement(o);
+  const c=Math.cos(mount.angle),s=Math.sin(mount.angle);
+  const dx=P.x-o.x,dy=P.y-o.y,d=Math.max(1,Math.hypot(dx,dy));
+  const ux=(c*dx+s*dy)/d,uy=(-s*dx+c*dy)/d;
+  const metal=mount.shape==='metal',wall=mount.shape==='wall';
+  const pivot=metal?-5.7:wall?-6.5:-3.3;
+  const rim=metal?4.6:wall?-.8:3.3;
+  // Select the nearer clasp. A flat pack's loose flap falls towards the searcher.
+  const x=(metal?10.25:wall?3.2:2.7)*(ux<0?-1:1);
+  const angle=Math.atan2(-dy,-dx);
+  const across=(c*x-s*rim)*Math.sin(angle)-(s*x+c*rim)*Math.cos(angle);
+  const find={...mount,c,s,ux,uy,pivot,rim,x,liftHand:across<0?0:1,open:0,grip:0,
+    pickAt:id?0:null,reach:0};
+  // Keep the glove on its chosen clasp throughout the arc. On the far
+  // side of a box the shoulders must come closer before the hinge turns.
+  const projected=(u,v)=>-ux*u-uy*v;
+  find.open=1;
+  const raised=foldedPoint(find,x,rim);
+  const ahead=Math.max(projected(x,rim),projected(...raised),projected(-x,rim));
+  find.open=0;
+  find.distance=clamp(18.5-ahead,10,20);
+  beginHeroMove(id?'take':'search',{o,id,at:o,find});
+}
+function tickFindSearch(a){
+  const f=a.find,metal=f.shape==='metal';
+  const release=metal?.58:.42,latch=metal?.47:.28,rise=metal?.57:.42;
+  const approach=.32+clamp((dE(P,a.o)-25)/65,0,.32);
+  // A fast click still plays the lift before the retrieved item clears the rim.
+  f.reach=groundEase(a.t/approach);
+  const opening=groundEase((a.t-approach-latch)/rise);
+  f.grip=groundEase((a.t-approach)/latch);
+  if(f.pickAt!=null){
+    const start=Math.max(f.pickAt,approach+latch+rise*.80);
+    f.pick=clamp((a.t-start)/.74,0,1);
+    if(f.pick===1 && panel?.o===a.o){
+      f.returnAt=start+.74;
+      if(a.t-f.returnAt>.35){f.pickAt=null;f.pick=0;f.returnAt=null;a.kind='search';a.id=null;}
+    }
+  }
+  if(panel?.o!==a.o && (f.pickAt==null || f.pick===1) && !f.closing)
+    f.closing={t:a.t,open:opening,reach:f.reach,grip:f.grip};
+  if(f.closing){
+    const t=a.t-f.closing.t;
+    f.open=f.closing.open*(1-groundEase(t/release));
+    f.grip=f.closing.grip*(1-groundEase((t-release*.63)/.24));
+    f.reach=f.closing.reach*(1-groundEase((t-release*.65)/.36));
+    if(t>=release*.65+.36)finishHeroMove();
+  }else if(f.resume){
+    const k=groundEase((a.t-f.resume.t)/.40);
+    f.open=lerp(f.resume.open,opening,k);f.grip=lerp(f.resume.grip,f.grip,k);
+    f.reach=lerp(f.resume.reach,f.reach,k);
+    if(k===1)f.resume=null;
+  }else f.open=opening;
+}
+// Local affine projection of a hinged lid or a folding canvas flap.
+function findFold(f){
+  const p=f.open;
+  if(f.shape==='flat')return {shear:p*f.ux*.78,scale:1-p*(.88-.45*f.uy)};
+  const angle=p*(f.shape==='metal'?1.96:2.18);
+  return {shear:f.shape==='wall'?.09*Math.sin(angle):0,scale:Math.cos(angle)-.36*Math.sin(angle)};
+}
+function foldedPoint(f,x,y){
+  const fold=findFold(f),length=y-f.pivot;
+  return [x+fold.shear*length,f.pivot+fold.scale*length];
+}
+function findSearchPose(a){
+  const f=a.find,k=f.reach,metal=f.shape==='metal',flat=f.shape==='flat';
+  const face=Math.atan2(a.o.y-P.y,a.o.x-P.x),turn=angD(P.ang,face)*k;
+  const s=Math.sin(P.ang+turn),c=Math.cos(P.ang+turn);
+  const toBody=([x,y])=>{
+    const dx=a.o.x+f.c*x-f.s*y-P.x,dy=a.o.y+f.s*x+f.c*y-P.y;
+    return [s*dx-c*dy,c*dx+s*dy];
+  };
+  const lip=foldedPoint(f,f.x,lerp(metal?1.4:f.rim-.9,f.rim,f.grip));
+  const inside=f.shape==='wall'?-3:0;
+  const searching=groundEase((f.open-.65)/.35);
+  const pick=f.pick||0;
+  const tuck=groundEase((pick-.24)/.76)*(f.returnAt==null?1:1-groundEase((a.t-f.returnAt)/.35));
+  const sweep=Math.sin((a.t-1.12)*4.4)*1.4;
+  const support=toBody(lip),working=toBody([
+    lerp(-f.x,-f.x*.30+sweep,searching),lerp(metal?lerp(1.4,f.rim-.8,f.grip):f.rim-.8,inside+1.1,searching)
+  ]);
+  // Lean over the near edge before opening. Use the farthest grip of the
+  // whole arc for the approach so the torso stays steady while the lid turns.
+  const dist=dE(P,a.o);
+  const shift=Math.max(0,dist-f.distance)*k;
+  support[1]-=shift;working[1]-=shift;
+  working[0]=lerp(working[0],f.liftHand===0?7:-7,tuck);
+  working[1]=lerp(working[1],5,tuck);
+  const hands=f.liftHand===0?[support,working]:[working,support];
+  return {kind:a.kind,k,turn,shift,bend:(flat?.80:metal?.67:.56)*k,nod:(.27+.16*searching)*k,
+    stow:k,findContact:true,approach:shift,hands,prop:a.id && pick>0?{id:a.id,x:working[0],y:working[1],
+      size:.72*gestureWindow(pick,.06,1,.20),angle:.27*tuck}:null};
+}
+function findFlapPath(g,f){
+  const w=f.shape==='wall'?5.4:5;
+  g.beginPath();g.moveTo(-w*.8,f.pivot);
+  g.bezierCurveTo(-w,f.pivot+.7,-w-.65,f.rim-.6,-w*.82,f.rim);
+  g.quadraticCurveTo(0,f.rim+1.05,w*.82,f.rim);
+  g.bezierCurveTo(w+.65,f.rim-.6,w,f.pivot+.7,w*.8,f.pivot);g.closePath();
+}
+function paintOpenPack(g,f){
+  if(f.open<=0)return;
+  const wall=f.shape==='wall',skin=district.images[wall?'packSlumped':'packFlat'];
+  const w=wall?16:18,h=wall?12:w*skin.height/skin.width;
+  g.save();
+  findFlapPath(g,f);
+  const lining=g.createLinearGradient(0,f.pivot,0,f.rim+1);
+  lining.addColorStop(0,'#2d2923');lining.addColorStop(.52,'#1d1b19');lining.addColorStop(1,'#615647');
+  g.fillStyle=lining;g.fill();
+  g.strokeStyle='#594d3d';g.lineWidth=.55;g.stroke();
+  const fold=findFold(f);
+  g.translate(0,f.pivot);g.transform(1,0,fold.shear,fold.scale,0,0);g.translate(0,-f.pivot);
+  findFlapPath(g,f);g.clip();g.drawImage(skin,-w/2,wall?3-h:-h/2,w,h);
+  g.fillStyle='rgba(68,53,40,'+(f.open*.28)+')';g.fill();
+  g.strokeStyle='#b1a28a';g.lineWidth=.75;g.stroke();g.restore();
+}
+function metalClasps(g,f){
+  const k=f.grip;
+  if(k<=0)return;
+  for(const x of [-10.25,10.25]){
+    g.save();g.translate(x,-.2);
+    g.fillStyle='#484845';g.fillRect(-.85,-1.7,1.7,3.8);
+    g.translate(0,-1.55);
+    const tip=2.8-4*k;
+    g.strokeStyle='#bbb5a2';g.lineWidth=.48;
+    g.beginPath();g.moveTo(-.78,0);g.lineTo(-.78,tip);g.lineTo(.78,tip);g.lineTo(.78,0);g.stroke();
+    g.restore();
+  }
+}
+function paintOpenMetal(g,f,im,w,h){
+  const x=-w/2,y=-h/2;
+  g.save();
+  g.beginPath();g.roundRect(x+.4,y+.6,w-.8,h-1,1.4);
+  const well=g.createLinearGradient(0,y,0,-y);
+  well.addColorStop(0,'#181f22');well.addColorStop(.60,'#303534');well.addColorStop(1,'#4e4b42');
+  g.fillStyle=well;g.fill();g.strokeStyle='#797769';g.lineWidth=1;g.stroke();
+  g.save();g.clip();g.globalAlpha=.16;g.drawImage(im,x+1,y+1,w-2,h-2);g.restore();
+  // A narrow hinge shadow stays inside the tray while the sheet swings up.
+  g.fillStyle='rgba(12,17,18,'+(.34*f.open)+')';
+  g.fillRect(x+1.15,f.pivot+.55,w-2.3,1.8);
+  const fold=findFold(f);
+  g.translate(0,f.pivot);g.scale(1,fold.scale);g.translate(0,-f.pivot);
+  g.drawImage(im,x,y,w,h);
+  metalClasps(g,f);
+  if(fold.scale<0){
+    g.fillStyle='#444844';g.fillRect(x+1.3,y+1,w-2.6,h-2.3);
+    g.save();g.globalAlpha=.30;g.drawImage(im,38,10,89,70,x+1.4,y+1,w-2.8,h-2.4);g.restore();
+    g.strokeStyle='#797b70';g.lineWidth=.52;g.strokeRect(x+2.7,y+2.2,w-5.4,h-4.8);
+  }
+  g.restore();
 }
 
 // Transient poses. Movement, inventory and surrender settle before presentation.
@@ -31416,6 +31642,7 @@ function selectChapterTarget(t){
 }
 
 // Dialogue from the first-chapter script. Replies are selected by the player.
+const tamaraPayment=300;
 const flatScript={
   wake:[
     ["npc", "Ну, здорово, скиталец железных путей! Звать тебя, я полагаю, Виктор… У тебя на потёртой рабочей куртке и имя написано, и номер, так что в целом прошлое твоё относительно понятно. Меня зовут Михаил Романович, но остальные зовут меня Михалыч. Я местный техник, да и вообще золотые руки нашей Пятиэтажки. Но вот для меня остаётся загадкой, как ты сбежал и выжил в той метели. Ну что, так и будешь на меня смотреть или язык ты себе отморозил?"],
@@ -31447,12 +31674,12 @@ const flatScript={
     ["npc", "Спасибо, Витя. Держи ещё охапку, в дороге пригодится. Принеси мне одну оленью шкуру и кейс с медикаментами. За площадкой, к югу, пустой корпус. Кейс там, на полу в одной из квартир. Светлый, с красным крестом. В том доме печи давно остыли. Перед выходом погрейся у постовых."],
     ["me", "С охотой я понял, тёть Тамар, а почему заказ не доставили напрямую к вам?"],
     ["npc", "Скажу только одно, милок. Каждый крутится по-своему, и каждому нужно немного больше, чем остальным. Так что закроем тему."],
-    ["npc", "И вот ещё чего. Ты же не пойдёшь на оленей с голыми руками, правильно? Держи ПМ и тридцать патронов. Что добудешь, то и приноси, я запомню. И вот тебе ещё пару аптечек и пару бинтов на всякий случай."],
+    ["npc", "И вот ещё чего. Ты же не пойдёшь на оленей с голыми руками, правильно? Держи ПМ и шестнадцать патронов. Что добудешь, то и приноси, я запомню. И вот тебе ещё аптечку и бинт на всякий случай."],
     ["me", "Что ж, я понял. За оружие и медицину спасибо, тёть Тамар!"]
   ],
   delivery:[
     ["me", "Тёть Тамар, я принёс всё, что вы просили. Да и размялся на славу, хоть и замёрз, пока за оленем ходил."],
-    ["npc", "Ну а как ты хотел, милок? Таков суровый мир выживальщиков. А за шкуру и кейс спасибо, дорогой! Оставляй пистолет себе, он тебе ещё пригодится. Вот твоя тысяча рублей, держи."],
+    ["npc", "Ну а как ты хотел, милок? Таков суровый мир выживальщиков. А за шкуру и кейс спасибо, дорогой! Оставляй пистолет себе, он тебе ещё пригодится. Вот твои "+tamaraPayment+" рублей, держи."],
     ["npc", "И сильно не расслабляйся, Витя. Тебя глава к себе вызывает."],
     ["me", "Спасибо ещё раз, тёть Тамар. Пойду тогда поговорю со Степычем. До свидания."]
   ],
@@ -31477,7 +31704,7 @@ function flatCaseHint(knownFloor){
 function flatObjective(){
   const q=S.flags.flatStory;
   if(!q)return '';
-  if(q.stage==='fire' && q.fueled)return cnt('matches')?'Дрова уже уложены. Вернись к кострищу перед подъездом и чиркни спичкой.':'Дрова уже уложены. Попроси у Тамары ещё спичек.';
+  if(q.stage==='fire' && q.fueled)return cnt('matches')||q.postReserve?'Дрова уже уложены. Вернись к кострищу перед подъездом и чиркни спичкой.':'Дрова уже уложены. Попроси у Тамары ещё спичек.';
   if(q.stage!=='hunt')return flatObjectives[q.stage];
   const lines=['Тамаре можно приносить находки по частям.'];
   lines.push(q.hides?'Шкура уже у Тамары.':cnt('deerHide')?'Шкура в рюкзаке.':'Нужна одна оленья шкура. Иди из Берёзок по западной дороге к оленьей тропе.');
@@ -31489,7 +31716,7 @@ const flatChapter={
   id:'flat-story',key:'flatStory',name:'Пятиэтажка',description:flatObjective,brief:q=>flatObjectives[q.stage],
   stages:{
     wake:'mihalych',chief:'stepych',tamara:'tamara',report:'tamara',delivery:'tamara',return:'stepych',
-    fire:q=>(q.fueled?!cnt('matches'):!cnt('wood'))?[chapterPerson('tamara')]:[{id:'fire',n:'Костёр постовых',x:FIRE.x,y:FIRE.y}],
+    fire:q=>!q.postReserve && (q.fueled?!cnt('matches'):!cnt('wood'))?[chapterPerson('tamara')]:[{id:'fire',n:'Костёр постовых',x:FIRE.x,y:FIRE.y}],
     guard:()=>{
       const e=flatGuard();
       return [e&&!e.wounded&&chapterPerson(e.sid),chapterPerson('tamara')];
@@ -31593,13 +31820,14 @@ function flatUseFire(){
   const q=S.flags.flatStory;
   if(q?.stage!=='fire'||!canReachFire(FIRE))return;
   if(q.fueled){
-    if(cnt('matches'))strikeFire(FIRE);else msg('Спички закончились. У Тамары в лавке есть ещё.');
+    if(cnt('matches')||q.postReserve)strikeFire(FIRE);else msg('Спички закончились. У Тамары в лавке есть ещё.');
     return;
   }
-  if(!cnt('wood')){msg('За дровами можно вернуться к Тамаре.');return;}
+  if(!cnt('wood')&&!q.postReserve){msg('За дровами можно вернуться к Тамаре.');return;}
   beginGroundAction('wood',FIRE,true,()=>{
-    if(q.stage!=='fire'||q.fueled||!cnt('wood')||!canReachFire(FIRE))return false;
-    take('wood',1);FIRE.unburnt=q.fueled=true;play('fireWood',FIRE.x,FIRE.y);save(true);return true;
+    if(q.stage!=='fire'||q.fueled||(!cnt('wood')&&!q.postReserve)||!canReachFire(FIRE))return false;
+    if(cnt('wood'))take('wood',1);
+    FIRE.unburnt=q.fueled=true;play('fireWood',FIRE.x,FIRE.y);save(true);return true;
   },26);
 }
 function flatTalk(e,work){
@@ -31612,11 +31840,11 @@ function flatTalk(e,work){
   if((stage==='guard'||stage==='report') && id==='tamara'){
     if(stage==='guard'){q.stage='report';delete q.line;save(true);}
     flatExchange(e,'report',()=>{
-      flatPlaceCase();flatSupplies({wood:1,w_pm:1,a9:30,medkit:2,bandage:2});flatAdvance('hunt');
+      flatPlaceCase();flatSupplies({wood:1,w_pm:1,a9:16,medkit:1,bandage:1});flatAdvance('hunt');
     });return;
   }
   if(stage==='delivery' && id==='tamara'){
-    flatExchange(e,stage,()=>payChapterReward(flatChapter,'delivery','return',1000,'Поручение Тамары'));return;
+    flatExchange(e,stage,()=>payChapterReward(flatChapter,'delivery','return',tamaraPayment,'Поручение Тамары'));return;
   }
   const options=[];
   let line=residentGreeting(e,e.activity||e.flatRole);
@@ -31628,9 +31856,9 @@ function flatTalk(e,work){
     }
     if(Object.keys(q.parcel?.loot||{}).length)options.unshift({t:'Забрать оставленные припасы',fn:()=>{flatSupplies({});save(true);flatTalk(e);}});
     if(stage==='fire'){
-      line='Кострище прямо перед подъездом. Сначала уложи дрова, потом чиркни спичкой.';
+      line=q.postReserve?'Постовые отложили дрова и спички рядом с кострищем. Иди во двор.':'Кострище прямо перед подъездом. Сначала уложи дрова, потом чиркни спичкой.';
       const wood=!q.fueled&&!cnt('wood')&&!q.parcel?.loot.wood,matches=!cnt('matches')&&!q.parcel?.loot.matches;
-      if(wood||matches)options.unshift({t:'Попросить припасы для костра',fn:()=>{flatSupplies({...wood&&{wood:1},...matches&&{matches:5}});save(true);flatTalk(e);}});
+      if(!q.postReserve && (wood||matches))options.unshift({t:'Попросить запас для костра постовых',fn:()=>{q.postReserve=true;save(true);flatTalk(e);}});
     }
   }
   if(id==='stepych' && stage==='tamara')line='Тамара внизу, Витя. Первый этаж, налево через тамбур — там её лавка.';
@@ -31976,6 +32204,7 @@ function winterRestore(d){
   heroMove=null;heroLeap=null;painTime=0;
   resetSharedMotion();resetHeroPause();resetRoadMotion();resetShoreMotion();resetPersonalMotion();resetDailyMotion();brushEntry=null;resetBranchContact();coldPuffs.length=loosePowder.length=0;breathDelay=.45;
   S=d;
+  S.difficulty='normal';
   const order=S.flags.flatStory;
   if(order?.hides>0){
     order.hides=1;
@@ -32013,7 +32242,7 @@ function winterRestore(d){
     delete o.debrisOnSnow;
     o.winterOrigin||={x:o.x,y:o.y};Object.assign(o,S.flags.winterBoxSites?.[o.stash]||o.winterOrigin);
     const c=raisedScenery.find(p=>p.item===o);if(c)Object.assign(c,{x:o.x+o.w/2,y:o.y+o.h/2,depth:o.y+o.h*.74});
-    const rolls=S.flags.winterBoxRolls||={};o.initialLoot=rolls[o.stash]||=rollFinds(packFinds);
+    const rolls=S.flags.winterBoxRolls||={};o.initialLoot=rolls[o.stash]||=rollFinds('crate');
   }
   if(S.inv.energy){S.inv.coffee=(S.inv.coffee||0)+S.inv.energy;delete S.inv.energy;}
   iceMotion.delete(P);P.iceGliding=false;
