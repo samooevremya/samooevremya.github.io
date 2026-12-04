@@ -14917,7 +14917,7 @@ function clipRoofsFromLight(g,x,y,w,h,inView){
     const lift=perspective && ART?roofLift(house):0,[u,v]=roofPoint(left-3,top-3,lift);
     if(BEREZKI && house.residenceWalls && lift){
       const [rx,ry]=residencePoint(left,top,lift);
-      const topEdge=residenceYardReveal(house,rx,ry,width*(1+lift))>.5?top+(house.northEntry?northWallDepth(house):0):ry;
+      const topEdge=residenceEaveY(house,ry,residenceYardReveal(house,rx,ry,width*(1+lift)));
       g.beginPath();g.rect(x-4,y-4,w+8,h+8);g.rect(rx,topEdge,width*(1+lift),ry+height*(1+lift)-topEdge);g.clip('evenodd');continue;
     }
     const roofY=v;
@@ -23024,10 +23024,13 @@ function resetWinterCrate(o){
 
 // A single set of photographed sashes serves both the flats and the smaller houses.
 // Bay positions and wear are seeded with world coordinates, so they survive reloads.
-function winterSash(g,u,y,w,h,take){
+function winterSash(g,u,y,w,h,take,mirror=false){
   const sheet=district.images.winterWindows,sw=sheet.width/3,sh=sheet.height/2;
   g.fillStyle='#302e28';g.fillRect(u-w/2-1,y-1,w+2,h+3);
+  g.save();
+  if(mirror){g.translate(2*u,0);g.scale(-1,1);}
   g.drawImage(sheet,take%3*sw+2,Math.floor(take/3)*sh+2,sw-4,sh-4,u-w/2,y,w,h);
+  g.restore();
   beam(g,u-w/2-1,y+h,u+w/2+1,y+h,2,'#b4b5a7');
 }
 // Record the actual sash while baking the facade. Upper rooms reuse their
@@ -23035,14 +23038,15 @@ function winterSash(g,u,y,w,h,take){
 function facadeSash(g,house,side,floor,u,y,w,h,take,timber){
   const levels=house.windowBays||=[];
   const sides=levels[floor]||=[[],[],[],[]];
-  sides[side].push({u,width:w,take});
+  const mirror=house.flat?.abandoned && hash2(Math.round(u)+floor*19,side*3)>.5;
+  sides[side].push({u,width:w,take,mirror});
   const left=u-w/2;
   const depth=timber?2:3.5;
   g.fillStyle=timber?'#524537':'#5f6059';g.fillRect(left-depth,y-depth,w+2*depth,h+2*depth);
   const shade=g.createLinearGradient(0,y-depth,0,y+3);
   shade.addColorStop(0,'#262724a8');shade.addColorStop(1,'#26272400');
   g.fillStyle=shade;g.fillRect(left-depth,y-depth,w+2*depth,depth+3);
-  winterSash(g,u,y,w,h,take);
+  winterSash(g,u,y,w,h,take,mirror);
   beam(g,left-depth,y+h+depth,u+w/2+depth,y+h+depth,1.3,timber?'#88765e':'#99978b');
 }
 function roomWallMaterial(r){
@@ -23108,7 +23112,7 @@ function roomWallSections(g,r){
       const inner=wood?2.5:4;
       const sill=wood?22:24;
       g.fillStyle=wood?'#5c5042':'#696962';g.fillRect(left,5,width,sill-3);
-      winterSash(g,win.u,7,width-2,10,win.take);
+      winterSash(g,win.u,7,width-2,10,win.take,win.mirror);
       artFill(g,wood?'floor_wood':'wall_concrete',left+inner,17,width-2*inner,sill-16);
       const recess=g.createLinearGradient(0,16,0,sill);
       recess.addColorStop(0,'#2b282562');recess.addColorStop(1,'#c4b39736');
@@ -23228,9 +23232,11 @@ function weatherWindow(g,house,side,u,y,w,h,floor,index){
   const vacant=winterVacant(house),seed=Math.round(house.x*13+house.y+u)+side*19+floor*71;
   const rand=mulberry32(seed),left=u-w*.40,top=y+h*.12,gw=w*.80,gh=h*.74;
   g.save();g.beginPath();g.rect(left,top,gw,gh);g.clip();
+  const derelict=!!house.flat?.abandoned;
   if(vacant){
     const stored=house.baseRoom?.kind==='stores';
-    g.fillStyle=stored?'rgba(20,27,29,.20)':'rgba(16,23,27,.56)';
+    const soot=derelict ? .24+rand()*.18 : .56;
+    g.fillStyle=stored?'rgba(20,27,29,.20)':`rgba(16,23,27,${soot})`;
     g.fillRect(left,top,gw,gh);
   }
   for(let i=0;i<42;i++){
@@ -23241,8 +23247,9 @@ function weatherWindow(g,house,side,u,y,w,h,floor,index){
     if(i%3===0)beam(g,px+dx*.5,py+dy*.5,px+dx*.7-1,py+dy*.8,.5,'#c7d7d9');
   }
   g.restore();
-  if(vacant && (index+side+floor)%4===1){
-    g.save();g.translate(u,y+h*.54);g.rotate(rand()*.24-.12);
+  if(vacant && (derelict ? rand()<.32 : (index+side+floor)%4===1)){
+    const position=derelict ? .35+rand()*.36 : .54;
+    g.save();g.translate(u,y+h*position);g.rotate((rand()-.5)*(derelict ? .83 : .24));
     g.drawImage(lookoutBoard(seed,false),-w*.56,-h*.105,w*1.12,h*.21);
     for(const sign of [-1,1])shoreEllipse(g,sign*w*.43,0,.7,.7,'#403b33');
     g.restore();
@@ -24428,7 +24435,13 @@ function winterJunctions(){
 function roadWidth(route,index){return index===0?108:index===1?72:route===woodpileTrack?29:44;}
 function winterRoadBed(route,index){
   const width=roadWidth(route,index),samples=[];
+  const motorway=route===baseRoad;
   let distance=0;
+  if(motorway){
+    const yard=baseLanes[0];
+    for(let j=1;j<yard.length;j++)distance-=T*Math.hypot(yard[j][0]-yard[j-1][0],yard[j][1]-yard[j-1][1]);
+    route=[...yard.slice(1).reverse(),...route];
+  }
   for(let i=1;i<route.length;i++){
     const [a,b]=route[i-1],[c,d]=route[i],dx=(c-a)*T,dy=(d-b)*T,len=Math.hypot(dx,dy);
     const divisions=Math.ceil(len/12);
@@ -24444,9 +24457,10 @@ function winterRoadBed(route,index){
         const cross=(bx-ax)*(cy-by)-(by-ay)*(cx-bx);
         turn+=fade*cross/(Math.hypot(bx-ax,by-ay)*Math.hypot(cx-bx,cy-by)||1);
       }
-      const sweep=width*(vnoise(s+index*197,39,117)-.5)*.47;
-      const wornWidth=width*(.36+.34*vnoise(s+index*83,211,154)+.33*wear);
-      samples.push({x:x-sweep*dy/len,y:y+sweep*dx/len,yard,turn,nx:-dy/len,ny:dx/len,s,w:wornWidth});
+      const span=motorway?lerp(44,width,groundEase((s+5*T)/(5*T))):width;
+      const sweep=span*(vnoise(s+index*197,39,117)-.5)*.47;
+      const wornWidth=span*(.36+.34*vnoise(s+index*83,211,154)+.33*wear);
+      samples.push({x:x-sweep*dy/len,y:y+sweep*dx/len,yard,turn,span,nx:-dy/len,ny:dx/len,s,w:wornWidth});
     }
     distance+=len;
   }
@@ -24456,9 +24470,9 @@ function winterRoadBed(route,index){
     for(const side of [1,-1]){
       for(let j=0;j<samples.length;j++){
         const p=samples[side===1?j:samples.length-1-j];
-        const broad=width*.42*(vnoise(p.s+index*91,side*214,82)-.5);
-        const edge=broad+width*.42*Math.max(0,side*p.turn)+
-          width*(.28+.27*p.yard)*(vnoise(p.x+side*71,p.y,26)-.5);
+        const broad=p.span*.42*(vnoise(p.s+index*91,side*214,82)-.5);
+        const edge=broad+p.span*.42*Math.max(0,side*p.turn)+
+          p.span*(.28+.27*p.yard)*(vnoise(p.x+side*71,p.y,26)-.5);
         // The lane between the carousel and swings dissolves into the scraped
         // landing in front of the seats, including its outer snow shoulders.
         const taper=route===swingPath?Math.min(1,Math.sqrt((distance-p.s)/74)):1;
@@ -24472,7 +24486,8 @@ function winterRoadBed(route,index){
   if(index<2)for(const side of [-1,1]){
     const path=new Path2D();
     for(const p of samples){
-      const offset=width*.18*side+2.2*Math.sin(p.s/97)+1.3*Math.sin(p.s/46+.4);
+      if(motorway && p.s<-(4.6+side*.34)*T)continue;
+      const offset=p.span*.18*side+2.2*Math.sin(p.s/97)+1.3*Math.sin(p.s/46+.4);
       path.lineTo(p.x+p.nx*offset,p.y+p.ny*offset);
     }
     tracks.push(path);
@@ -25788,7 +25803,9 @@ function residenceWindows(side,storey,abandoned=false){
     if(side===0 && tile>17 || side===2 && storey===1 && Math.abs(tile-12)<1.4)return [];
     if(!abandoned && storey===1 && side%2 && i===1)return [];
     const seed=hash2(i+storey*13,side*11+(abandoned?31:0));
-    const take=abandoned || storey>3?(seed<.46?3:seed<.78?4:0):[0,1,5,2,4][Math.floor(seed*5)];
+    // Alternate intact, partly glazed and boarded bays within the original opening layout.
+    const abandonedTakes=[4,0,3,5,1,3,2];
+    const take=abandoned?abandonedTakes[(i+side+3*storey+Math.floor(storey/3))%7]:storey>3?(seed<.46?3:seed<.78?4:0):[0,1,5,2,4][Math.floor(seed*5)];
     return [{u:tile*T,width:(side%2?23:26)+Math.floor(seed*8),take}];
   });
 }
@@ -25837,7 +25854,22 @@ function residenceWall(h,side){
     g.fillStyle='#292923';g.fillRect(left,base-61,door.width,61);
     g.fillStyle='#494c45';g.fillRect(left-8,base-68,door.width+16,5);
     g.fillStyle='#d8d9d0';g.fillRect(left-8,base-69,door.width+16,2);
-    if(!h.flat?.abandoned){
+    if(h.flat?.abandoned){
+      // The reveal is cut through the concrete. Receding cheeks frame a landing lit from the yard.
+      g.save();g.translate(left,base);g.beginPath();g.rect(0,-61,door.width,61);g.clip();
+      const width=door.width,depth=width*.13;
+      artFill(g,'wall_concrete',0,-61,width,61);
+      g.fillStyle='#242622ac';g.fillRect(depth,-61,width-depth*2,42);
+      g.beginPath();g.moveTo(0,0);g.lineTo(depth,-27);g.lineTo(depth,-53);g.lineTo(0,-61);
+      g.closePath();g.fillStyle='#272a2880';g.fill();
+      g.beginPath();g.moveTo(width,0);g.lineTo(width-depth,-27);g.lineTo(width-depth,-53);g.lineTo(width,-61);
+      g.closePath();g.fillStyle='#343832a3';g.fill();
+      g.beginPath();g.moveTo(0,0);g.lineTo(depth,-27);g.lineTo(width-depth,-27);g.lineTo(width,0);g.closePath();g.clip();
+      g.drawImage(district.images.porchSlab,0,-27,width,27);
+      const light=g.createLinearGradient(0,-27,0,0);
+      light.addColorStop(0,'#191c19d4');light.addColorStop(.65,'#33362f68');light.addColorStop(1,'#47483d15');
+      g.fillStyle=light;g.fillRect(0,-27,width,27);g.restore();
+    }else{
       const lx=left-17,ly=base-50;
       g.fillStyle='#414b44';g.fillRect(left-7,base-62,5,62);
       paintBulkhead(g,lx,ly+2,12,23,.82);
@@ -25911,15 +25943,12 @@ function drawResidenceFace(h,side){
 function residenceYardReveal(h,rx,ry,width){
   const wall=h.y*T;
   if(!P || ry>=wall)return 0;
-  if(P.y>=wall){
-    // Keep the opening in the fading roof until the player clears the jamb.
-    if(!h.northEntry || P.y-wall>40)return 0;
-    return h.passages.some(p=>p.ny===-1 && Math.abs(P.x-p.x)<p.width/2+P.r)?
-      1-groundEase(clamp((P.y-wall-18)/22,0,1)):0;
-  }
   const gap=Math.max(ry-P.y,rx-P.x,P.x-rx-width);
-  if(h.northEntry)return groundEase(clamp((200-gap)/88,0,1));
-  return clamp((60-gap)/36,0,1);
+  const approach=h.northEntry?groundEase((200-gap)/88):clamp((60-gap)/36,0,1);
+  // Round a corner without snapping the eave back over the yard. At a north
+  // door, maintain the full opening while the actor is crossing the jamb.
+  const clearance=h.northEntry?18:0;
+  return approach*(1-groundEase((P.y-wall-clearance)/28));
 }
 function northWallDepth(h){
   return winterDoorHeight(h.northEntry)*winterTilt+5;
@@ -25945,6 +25974,9 @@ function paintNorthWall(g,h){
   for(const p of h.passages)if(p.ny===-1 && p.leaf)paintOpenLeaf(g,p.leaf);
   g.restore();
 }
+function residenceEaveY(h,ry,reveal){
+  return lerp(ry,h.y*T+(h.northEntry?northWallDepth(h):0),reveal);
+}
 function drawResidence(h,i){
   const k=roofLift(h),w=h.w*T*(1+k),d=h.h*T*(1+k);
   const [rx,ry]=residencePoint(h.x*T,h.y*T,k),wall=h.y*T;
@@ -25952,16 +25984,13 @@ function drawResidence(h,i){
   if(!reveal){drawResidenceShell(h,i);return;}
   // Include the footprint and both projected side faces in the clipping bounds.
   const left=Math.min(rx,h.x*T)-48,right=Math.max(rx+w,(h.x+h.w)*T)+48;
-  if(h.northEntry){ctx.save();ctx.globalAlpha*=reveal;paintNorthWall(ctx,h);ctx.restore();}
-  const edge=wall+(h.northEntry?northWallDepth(h):0);
+  const edge=residenceEaveY(h,ry,reveal);
+  // Move a single opaque eave instead of fading two superimposed roof positions.
+  if(h.northEntry && edge>wall){ctx.save();paintNorthWall(ctx,h);ctx.restore();}
   ctx.save();ctx.beginPath();ctx.rect(left,edge,right-left,d+96);ctx.clip();
   drawResidenceShell(h,i);
-  const rim=ROOFS[i];ctx.globalAlpha*=reveal;
+  const rim=ROOFS[i];
   ctx.drawImage(rim,0,0,rim.width,3,rx,edge,w,3*(1+k));ctx.restore();
-  if(reveal<1){
-    ctx.save();ctx.globalAlpha*=1-reveal;ctx.beginPath();
-    ctx.rect(left,ry-64,right-left,edge-ry+64);ctx.clip();drawResidenceShell(h,i);ctx.restore();
-  }
 }
 function drawResidenceShell(h,i){
   const x=h.x*T,y=h.y*T,w=h.w*T,d=h.h*T,k=roofLift(h);
@@ -26687,6 +26716,10 @@ function paintWinterCrate(g,p,mapView){
   if(wet){
     g.translate(p.x,p.y);g.rotate(-.085*wet);g.translate(-p.x,-p.y);
   }
+  const snowy=!wet && (p.snowFooting??=snowUnderFoot(p.x,p.y) &&
+    !(p.x>=248*T && p.x<=272*T && p.y>=465*T && p.y<=473*T));
+  const seed=Math.floor(hash2(o.x,o.y)*129);
+  if(snowy)packedSnow(g,p.x+1,p.y+2,w*.86,h*.81,.47);
   if(SHADOWS && !wet)shoreEllipse(g,p.x,p.y+h*.34,w*.57,h*.29,'#322e286e',0);
   function face(ax,ay,bx,by,tint){
     const length=Math.hypot(bx-ax,by-ay);
@@ -26703,6 +26736,21 @@ function paintWinterCrate(g,p,mapView){
   g.fillStyle='#514638';g.fillRect(x+dx,y+dy,w,h+.4);
   beam(g,x+dx,y+dy+h,x+dx+w,y+dy+h,1.4,'#615341');
   drawCaseLid(g,o,x+dx,y+dy,w,h);
+  if(snowy){
+    // A low bank crosses the foot of the windward plank and tails off along one corner.
+    const drift=hash2(o.x+7,o.y+53);
+    snowDrift(g,x+w*.13,y+h*.97,Math.ceil(w*(.42+.15*drift)),3,-.13,seed);
+    snowDrift(g,x+.5,y+h*.65,Math.ceil(h*(.24+.14*drift)),2.8,1.49,seed+7);
+    // Finish the timber/snow seam in the same grain as the surrounding powder.
+    const length=w*(.45+.4*drift),rim=y+h;
+    g.save();g.beginPath();g.moveTo(x-1,rim+.8);
+    for(let i=0;i<=8;i++){
+      const f=i/8,depth=(1-f)*(.9+3.1*vnoise(seed+i*3,seed,3));
+      g.lineTo(x+length*f,rim-depth);
+    }
+    g.lineTo(x+length,rim+.6);g.closePath();g.clip();
+    g.globalAlpha*=.86;winterPaving(g,'powder',x-1,rim-5,length+2,7);g.restore();
+  }
   if(wet){
     // Dark soaked wood meets the existing water surface along the foot of the case.
     g.globalAlpha*=wet;
@@ -29682,7 +29730,8 @@ function prepareAtlasArt(){
   district.surface=surfacePatterns();
   indexPackedGround();district.junctions=winterJunctions();
   indexSettlementSnow();
-  district.roadBeds=atlasRoutes.map(winterRoadBed);
+  // The compound lane and the highway share a surveyed point between the gateposts.
+  district.roadBeds=atlasRoutes.flatMap((route,i)=>route===baseLanes[0]?[]:[winterRoadBed(route,i)]);
   for(let i=0;i<5;i++)bankArt[i]=makeBankArt(i);
   district.crowns=[6,7].map(id=>Array.from({length:8},(_,turn)=>winterTreeArt(id,turn)));
   district.snow=snowMaterial();prepareBaseLorry();preparePropShadows();
