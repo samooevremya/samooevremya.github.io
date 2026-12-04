@@ -23046,6 +23046,7 @@ function paintWinterThresholds(g,vx,vy,vw,vh){
 }
 
 // World-space threshold geometry. Only the movable leaves carry an open fraction.
+const slidingDoorHeight=49;
 const winterPassages=[];
 const winterLeafCells=new Map();
 let doorGesture=null;
@@ -23387,7 +23388,7 @@ function paintDoorJamb(g,p,side,height){
 }
 function paintOpenLeaf(g,o,mapView=false){
   const p=o.passage,slide=p.kind==='slide';
-  const height=slide?49:38;
+  const height=slide?slidingDoorHeight:38;
   if(!mapView && p.nx && p.kind==='swing' && p.open>0){
     const reveal=winterDoorAperture(p);
     g.save();g.translate(p.x,p.y);g.scale(p.nx,1);
@@ -23402,7 +23403,7 @@ function paintOpenLeaf(g,o,mapView=false){
   for(const side of p.sides){
     const {ax,ay,bx,by}=doorPanelEnds(p,side);
     if(mapView){beam(g,ax,ay,bx,by,2.3,'#655c51');continue;}
-    const [dx,dy]=raisedOffset(ax,ay,slide?49:38,false),[ex,ey]=raisedOffset(bx,by,slide?49:38,false);
+    const [dx,dy]=raisedOffset(ax,ay,height,false),[ex,ey]=raisedOffset(bx,by,height,false);
     if(SHADOWS && p.open>.02){
       g.save();g.globalAlpha*=p.open;
       const shade=g.createLinearGradient(ax,ay,ax+height*.32,ay+height*.25);
@@ -24025,15 +24026,40 @@ function drawForestSnow(g,l,t,r,bottom){
     }
 }
 
-function winterRailBed(mirrored){
-  const image=district.images.trackTimbers,c=winterCanvas(image.width,image.height),g=c.getContext('2d');
-  if(mirrored){g.translate(c.width,0);g.scale(-1,1);}
-  g.drawImage(image,0,0);
+function winterRailBed(variant){
+  const image=district.images.trackTimbers,c=winterCanvas(288,114),g=c.getContext('2d');
+  // Boundaries in the 800px photograph fall in the ballast between individual sleepers.
+  const cuts=[0,79,143,209,278,344,407,470,532,600,660,723,800];
+  const rand=mulberry32(3487+variant*557),order=cuts.slice(0,-1).map((_,i)=>i);
+  for(let i=order.length-1;i>0;i--){
+    const j=Math.floor(rand()*(i+1));[order[i],order[j]]=[order[j],order[i]];
+  }
+  let left=0;
+  for(const [i,bay] of order.entries()){
+    const right=i===order.length-1?c.width:(i+1)*24+Math.round((rand()-.5)*4);
+    g.save();
+    if(rand()<.5){g.translate(0,c.height);g.scale(1,-1);}
+    g.drawImage(image,cuts[bay],0,cuts[bay+1]-cuts[bay],image.height,left,0,right-left,c.height);
+    g.restore();left=right;
+  }
   // Only feather the snowy bank outside the ends of the timbers.
   g.globalCompositeOperation='destination-in';
   const edge=g.createLinearGradient(0,0,0,c.height);
   for(const [at,alpha] of [[0,0],[.07,.4],[.17,1],[.83,1],[.93,.4],[1,0]])edge.addColorStop(at,'rgba(0,0,0,'+alpha+')');
   g.fillStyle=edge;g.fillRect(0,0,c.width,c.height);
+  // Powder gathers in the ballast and around timber ends. The continuous
+  // steel heads remain readable through alternating scoured and sheltered bays.
+  const pixels=g.getImageData(0,0,c.width,c.height);
+  for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++){
+    const u=x/c.width,v=y/c.height;
+    const snow=vnoise(x+variant*337,y+x*.18,47)+.38*vnoise(x,y+variant*61,12);
+    const pocket=groundEase((snow-.39)/.55);
+    const rail=clamp(Math.min(Math.abs(v-.265),Math.abs(v-.732))*46,0,1);
+    const taper=Math.min(x,c.width-1-x)/26;
+    const cover=lerp(.32,.10+.67*pocket,clamp(taper,0,1))*(.20+.80*rail);
+    pixels.data[(y*c.width+x)*4+3]*=1-cover;
+  }
+  g.putImageData(pixels,0,0);
   return c;
 }
 
@@ -25915,7 +25941,11 @@ function buildRaisedScenery(){
     const low=['bench','supper','desk','stool','pallet','bedroll','files'].includes(o.fitting);
     if(o.stairEdge || o.inStairBarricade)continue; // Drawn on the projected stair flight.
     const height=o.fitting==='bedroll'?6:o.k==='waterMain'?18:o.k==='crate'?14:o.k==='partition'?43:fittingHeight[o.fitting]||28;
-    raisedScenery.push({item:o,x,y,depth:o.k==='waterMain'?y-18:low?o.y-16:y+o.h*.24,radius:Math.max(o.w,o.h)/2+height,height});
+    // The north eave reveals the approach. Draw its sliding gate before actors
+    // in that strip so the full door stays visible around their silhouettes.
+    const northGate=o.passage?.kind==='slide' && o.passage.ny===-1;
+    const depth=northGate?y-slidingDoorHeight*winterTilt-22:o.k==='waterMain'?y-18:low?o.y-16:y+o.h*.24;
+    raisedScenery.push({item:o,x,y,depth,radius:Math.max(o.w,o.h)/2+height,height});
   }
   raisedScenery.sort((a,b)=>a.depth-b.depth);
 }
@@ -26903,7 +26933,6 @@ function makeWinterStation(){
   }
   fence(0,district.width*T,northFence,true);
   fence(0,r.x*T,southFence);fence((r.x+r.w)*T,district.width*T,southFence);
-  for(const x of [20,41])putFurniture('bench',(stationX+x)*T,(stationY+25.05)*T,0,'station-platform');
   for(const [x,y,label,west] of [[stationX+36.8,stationY+25.6,'К ОЗЕРУ',false],[2.8,stationY+24.6,'ЗАПАДНЫЙ ПЕРЕГОН',true]]){
     const post=interiorObject('waypost',x*T,y*T,4,5);
     post.boardLabel=label;post.west=west;
@@ -27048,6 +27077,26 @@ function stationSign(g,x,y,label,mounted=false,west=false,mapView=false){
   g.translate(dx,dy-(mounted?0:h*.42));g.rotate(mounted?0:west?-.045:.032);
   g.drawImage(face,-w/2,-h/2,w,h);g.restore();
 }
+// Keep the concrete and safety line together beneath the same windblown edge.
+function stationPlatformSurface(){
+  const p=platform,w=p.w,h=p.h+4,c=winterCanvas(w,h),g=c.getContext('2d');
+  g.fillStyle='#55554c';g.fillRect(0,0,w,h);
+  winterPaving(g,'slab',0,3,w,p.h);
+  for(let x=0;x<w;x+=T){
+    beam(g,x,3,x,h,1,'#64645a');beam(g,x,7,x+27,7,2,'#d2c8aa');
+  }
+  const pixels=g.getImageData(0,0,w,h);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const wx=p.x+x,wy=p.y-3+y;
+    const bank=vnoise(wx,wy,37),grain=vnoise(wx+47,wy-23,5);
+    const end=Math.min(x,w-1-x)-(5+31*bank+10*grain);
+    const side=Math.min(y,h-1-y)-(bank*bank*19+grain*5-3);
+    const fringe=(vnoise(wx,wy,13)-.5)*8+4*(hash2(wx,wy)-.5);
+    const coverage=groundEase((Math.min(end,side)+fringe+4)/13);
+    pixels.data[4*(y*w+x)+3]=255*coverage;
+  }
+  g.putImageData(pixels,0,0);return c;
+}
 function paintStationGround(g,left,right){
   g.save();
   for(const line of [21.05,22.65]){
@@ -27057,8 +27106,8 @@ function paintStationGround(g,left,right){
     const limit=Math.min(right,stop);
     for(let index=first;index*span-offset<limit;index++){
       const x=index*span-offset,length=Math.min(span,stop-x);
-      // Alternate whole lengths. Both neighbours meet at the same photographed rail ends.
-      const bed=district.sleeperBeds[index&1];
+      const beds=district.sleeperBeds;
+      const bed=beds[Math.floor(hash2(index,Math.round(y))*beds.length)];
       const solid=Math.max(0,Math.min(length,stop-21-x)),scale=bed.width/span;
       if(solid>0)g.drawImage(bed,0,0,solid*scale,bed.height,x,y-19,solid,38);
       // At the buffer stop the ballast tapers into snow before the last tie.
@@ -27086,12 +27135,7 @@ function paintStationGround(g,left,right){
 
     }
   }
-  const p=platform;
-  g.fillStyle='#55554c';g.fillRect(p.x,p.y-3,p.w,p.h+4);
-  winterPaving(g,'slab',p.x,p.y,p.w,p.h);
-  for(let x=p.x;x<p.x+p.w;x+=32){
-    beam(g,x,p.y,x,p.y+p.h,1,'#64645a');beam(g,x,p.y+4,x+27,p.y+4,2,'#d2c8aa');
-  }
+  g.drawImage(district.platformSurface,platform.x,platform.y-3);
   for(const f of trackFences){
     paintFenceFooting(g,f,left,right);
     if(f.x===0 && left<0){
@@ -28755,7 +28799,7 @@ const atlasRoutes=[
   ...shoreLanes,...baseLanes,...pumpPaths,...hamletLanes,[[132.4,152.2],[131.5,149.5]]
 ];
 const lakeShape=[290.27,62.86,122.5,59.14],marshShape=[117.52,270.2,46,31];
-const oldBoats=[[383.3,96.3,.29],[386,93.9,.33],[387.6,91.3,.25]];
+const oldBoats=[[381.9,94.9,-.36],[386,93.9,.62],[386.85,89.65,-.27]];
 const playYard={x:424,y:295};
 const gatePosts=[[256.6,456],[263.4,456]];
 const atlasChunks=new Map(),atlasChunk=512;
@@ -28867,7 +28911,7 @@ function freezeHull(p,image){
   p.iceLine=line.filter((_,i)=>i%3===0).map(([x,y])=>[(x/c.width-.5)*p.width,(y/c.height-p.foot)*p.height]);
 }
 function paintFrozenBerth(g,p){
-  g.save();g.translate(p.x,p.y);g.rotate(p.angle);
+  g.save();g.translate(p.x,p.y);g.rotate(p.angle);g.scale(p.flip,1);
   const pts=p.iceLine,drift=new Path2D();
   for(const [x,y] of pts)drift.lineTo(x,y-1.6);
   for(let i=pts.length-1;i>=0;i--){
@@ -29004,11 +29048,16 @@ function makeAtlasProps(){
   makeRouteLandmarks();
   for(const [i,[x,y,angle]] of oldBoats.entries()){
     const width=[106,98,111][i];
-    const boat=atlasProp(['boat','skiff','keel'][i],x*T,y*T,width,5,{angle});
+    const boat=atlasProp(['boat','skiff','keel'][i],x*T,y*T,width,5,{angle,flip:i===2?-1:1});
     boat.burial=[.24,.37,.29][i];
     // Three short sections follow the tapered, angled hull without filling its bounding box.
-    for(const [offset,len,depth] of [[-.32,.24,19],[0,.40,27],[.32,.23,17]])
-      interiorObject('beachedBoat',boat.x+Math.cos(angle)*offset*width,boat.y+Math.sin(angle)*offset*width,len*width,depth);
+    const cs=Math.cos(angle),sn=Math.sin(angle);
+    for(const [offset,len,depth] of [[-.32,.24,19],[0,.40,27],[.32,.23,17]]){
+      // Axis-aligned collision boxes follow the centreline and cover the rotated beam.
+      const w=Math.max(Math.abs(cs)*len*width,Math.abs(sn)*depth);
+      const h=Math.max(Math.abs(sn)*len*width,Math.abs(cs)*depth);
+      interiorObject('beachedBoat',boat.x+cs*boat.flip*offset*width,boat.y+sn*boat.flip*offset*width,w,h);
+    }
   }
   const x=playYard.x*T,y=playYard.y*T;
   atlasProp('swing',x-29,y,99,75);
@@ -29185,7 +29234,8 @@ function prepareAtlasArt(){
   brush.globalCompositeOperation='destination-in';
   const fade=brush.createRadialGradient(96,96,39,96,96,96);fade.addColorStop(0,'white');fade.addColorStop(1,'transparent');
   brush.fillStyle=fade;brush.fillRect(0,0,192,192);district.snowStamp=stamp;
-  district.sleeperBeds=[false,true].map(winterRailBed);
+  district.sleeperBeds=Array.from({length:24},(_,i)=>winterRailBed(i));
+  district.platformSurface=stationPlatformSurface();
 
 }
 // A world-aligned coverage mask mixes windblown snow and ice across the bank.
