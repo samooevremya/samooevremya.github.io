@@ -13686,7 +13686,7 @@ function paintMotionHuman(target,e,opacity){
   const reload=w?motionReload(e,w.id):0;
   const breath=Math.sin(G7.vt*1.85+(e.seed||0))*.21*(1-(g.drive||0));
   const twoHands=w?.grip==='two';
-  const torsoTurn=.35*corner+(shared?.twist||0)+(pause?.twist||0)+(shore?.twist||0)+(balance?.turn||0)+(brush?brush.side*brush.lift*(.22-.42*brush.sweep):0)+(door?.weight||0)*(door?.hand||1)*.21+wrist*.16+(w?.torso||0)+(BEREZKI ? (twoHands ? .25 : 0)-swing*(twoHands ? .025 : .042)*(g.forward??1) : (twoHands ? .31 : 0)+swing*.075);
+  const torsoTurn=.35*corner+.28*(pull?.look||0)+(shared?.twist||0)+(pause?.twist||0)+(shore?.twist||0)+(balance?.turn||0)+(brush?brush.side*brush.lift*(.22-.42*brush.sweep):0)+(door?.weight||0)*(door?.hand||1)*.21+wrist*.16+(w?.torso||0)+(BEREZKI ? (twoHands ? .25 : 0)-swing*(twoHands ? .025 : .042)*(g.forward??1) : (twoHands ? .31 : 0)+swing*.075);
   const coldIdle=!action && BEREZKI && !pause && e===P && !winterColdActionBusy();
   const tuck=Math.max(shared?.tuck||0,shore?.tuck||0,coldIdle?(g.coldTuck||0):0);
   const free=coldIdle && !w && S.weapon==='hands';
@@ -13886,8 +13886,8 @@ function paintMotionHuman(target,e,opacity){
     const inHand=hearth?.kind==='carve'?'knife':freeToEquip && stowed<WINTER_HANDOFF?heldId:null;
     paintWinterLoadout(target,inHand,g);
   }
-  const glance=.48*corner+lerp(g.look||0,-.38,wrist)+(shared?.head||0);
-  const nod=duck||shared?.nod||pause?.nod||gesture?.nod||0;
+  const glance=.48*corner+1.06*(pull?.look||0)+.28*(hearth?.inspect||0)+lerp(g.look||0,-.38,wrist)+(shared?.head||0);
+  const nod=duck||.48*(hearth?.inspect||0)||shared?.nod||pause?.nod||gesture?.nod||0;
   if(nod || Math.abs(glance)>.02 || wrist>.01){
     if(art.neckPatch)target.drawImage(art.neckPatch,-11.7,-13.4,23.4,26);
     target.save();target.translate(wrist*.5,art.neckY+wrist*1.55+2.4*nod);target.rotate(glance);
@@ -20961,7 +20961,7 @@ function beginBodyGrip(b){
   for(const offset of [0,.55,-.55,1,-1,1.5,-1.5]){
     const a=upper+offset,x=collar.x+17*Math.cos(a),y=collar.y+17*Math.sin(a);
     if(!clearWalk(P.x,P.y,x,y,P.r) || !los(x,y,collar.x,collar.y))continue;
-    bodyGrip={body:b,phase:'reach',time:0,collar,upper,stand:{x,y},heading:a};
+    bodyGrip={body:b,phase:'reach',time:0,collar,upper,stand:{x,y},heading:a,look:0,lookUntil:0,nextLook:0,curve:0};
     draggedBody=b;releasedBody=null;G.near=findInteract();return;
   }
   msg('Подойди к плечам с другой стороны.');
@@ -21003,6 +21003,30 @@ function pullBodyTo(b,px,py,heading){
   Object.assign(b,{x,y,ang:lower,dragBearing:upper});
   return true;
 }
+// The bearing of the hands remains that of the collar. Only the upper body
+// follows the intended path, and only after a step actually succeeds.
+function updateDragLook(a,dt,moved,turn,bend){
+  const moving=moved>.01,enabled=heroActions && !reducedCameraMotion.matches;
+  if(moving && enabled){
+    a.curve=a.curve*Math.exp(-dt*2.8)+bend;
+    const p=nearbyPassage(P,40),dist=p?distanceToThreshold(p,P):0;
+    const ahead=p && Math.abs(dist)>P.r && (!p.leaf || p.open>=.72) &&
+      dist*(p.nx*Math.cos(a.heading)+p.ny*Math.sin(a.heading))<-P.r*.65;
+    if(a.seenPassage!==p)a.seenPassage=null;
+    const arc=Math.abs(turn)>.40?turn:a.curve;
+    if(a.time>=a.nextLook && (Math.abs(arc)>.30 || ahead && a.seenPassage!==p)){
+      const bearing=ahead?angD(P.ang,Math.atan2(p.y-P.y,p.x-P.x)):0;
+      // From a backward stance the inside of a turn is over the opposite shoulder.
+      if(Math.abs(arc)>.30)a.lookSide=-Math.sign(arc);
+      else if(Math.abs(bearing)<3.08)a.lookSide=Math.sign(bearing);
+      else a.lookSide=a.lookSide||1;
+      if(ahead)a.seenPassage=p;
+      a.lookUntil=a.time+.50;a.nextLook=a.time+1.35;a.curve=0;
+    }
+  }else{a.curve=0;a.lookUntil=0;}
+  const target=moving && enabled && a.time<a.lookUntil?a.lookSide:0;
+  a.look=lerp(a.look,target,1-Math.exp(-dt*(target?10:6.5)));
+}
 function moveBodyGrip(mx,my,sp,dt){
   const a=bodyGrip,b=a.body;
   if(!P.alive || !objs.includes(b) || dE(P,b)>78){finishBodyGrip();return;}
@@ -21029,8 +21053,8 @@ function moveBodyGrip(mx,my,sp,dt){
   }
   if(a.phase==='release'){if(a.time>=.4)finishBodyGrip();return;}
   const strength=Math.min(1,Math.hypot(mx,my));
-  if(strength<=.08)return;
-  const desired=Math.atan2(my,mx),turn=angD(a.heading,desired);
+  if(strength<=.08){updateDragLook(a,dt,0,0,0);return;}
+  const previous=a.heading,desired=Math.atan2(my,mx),turn=angD(previous,desired);
   const heading=a.heading+clamp(turn,-3.7*dt,3.7*dt);
   // Step round the collar on reversal; translation resumes as the boots line up.
   const travel=sp*strength*dt*Math.max(0,Math.cos(turn));
@@ -21043,6 +21067,7 @@ function moveBodyGrip(mx,my,sp,dt){
     if(!pullBodyTo(b,P.x+dx,P.y,a.heading))pullBodyTo(b,P.x,P.y+dy,a.heading);
   }
   const moved=Math.hypot(b.x-beforeX,b.y-beforeY);
+  updateDragLook(a,dt,moved,turn,angD(previous,a.heading));
   if(moved>0){
     a.travel=(a.travel||0)+moved;
     a.sway+=.085*Math.sin(a.travel/8)*Math.min(1,moved/(55*dt))*(1-Math.exp(-dt*12));
@@ -21054,7 +21079,7 @@ function bodyGripPose(){
   const grip=a.phase==='reach'?groundEase((a.reach||0)/.42):a.phase==='release'?1-groundEase(a.time/.31):1;
   const p=collarOf(a.body),dx=p.x-P.x,dy=p.y-P.y,c=Math.cos(P.ang),s=Math.sin(P.ang);
   const angle=angD(P.ang-Math.PI,p.a);
-  return {grip,x:dx*s-dy*c,y:dx*c+dy*s,acrossX:4.1*Math.cos(angle),acrossY:4.1*Math.sin(angle),bend:grip*(a.phase==='pull'?.64+.36*(1-groundEase(a.time/.3)):1)};
+  return {grip,look:a.look*grip,x:dx*s-dy*c,y:dx*c+dy*s,acrossX:4.1*Math.cos(angle),acrossY:4.1*Math.sin(angle),bend:grip*(a.phase==='pull'?.64+.36*(1-groundEase(a.time/.3)):1)};
 }
 
 // The pocket is measured along the upper coat. The legs can point elsewhere
@@ -21461,9 +21486,9 @@ function tickWinterKit(g,e,dx,dy,dt,reset){
 function hearthPose(){
   const a=layingFire;
   if(!a?.kind || !P.alive)return null;
-  return hearthGesture(a.kind,a.t,Math.min(22,dE(P,a.f)),a.struck,a.done);
+  return hearthGesture(a.kind,a.t,Math.min(22,dE(P,a.f)),a.struck,a.done,a.caught===false);
 }
-function hearthGesture(kind,t,front,struck,done){
+function hearthGesture(kind,t,front,struck,done,failed=false){
   const {contact,end}=hearthTiming[kind];
   const rise=groundEase((t-contact)/(end-contact));
   const bend=groundEase((t-.13)/.55)*(1-rise);
@@ -21476,6 +21501,20 @@ function hearthGesture(kind,t,front,struck,done){
     p.left=[lerp(lerp(-7,2,ready)-6*flick,-2.4,lower),lerp(9+2*ready+3*flick,front-2.6,lower)];
     p.right=[lerp(3,2.6,lower),lerp(11,front+.9,lower)];
     if(struck && !done)p.light=.78+.20*Math.sin(t*24)+.8*Math.exp(-15*Math.max(0,t-1.5));
+    if(failed && struck){
+      // A brief flare dies at the strike. The mitten stalls, comes back to
+      // inspect the tip, then flicks the spent match clear of the wood.
+      p.light*=1-groundEase((t-1.52)/.16);
+      if(heroActions && !reducedCameraMotion.matches){
+        const toward=groundEase((t-1.59)/.20),lift=groundEase((t-1.83)/.41);
+        const cast=groundEase((t-2.53)/.24),relax=groundEase((t-2.79)/.34);
+        p.inspect=lift*(1-cast);
+        p.left=[lerp(2-6*flick,-2,lift)-7.5*cast+1.5*relax,
+          lerp(11+3*flick+1.6*toward,6.9,lift)+2.1*cast-2*relax];
+        p.right=[lerp(3,6.4,lift),lerp(11,6,lift)];
+        p.drop=clamp((t-2.77)/.32,0,1);
+      }
+    }
   }else if(kind==='fuel'){
     const lower=groundEase((t-.65)/.47);
     p.flight=clamp((t-1.06)/.20,0,1);
@@ -21497,14 +21536,19 @@ function paintHearthHands(g,p,hands){
       const im=fieldFindImage(p.id);
       if(im){g.save();g.globalAlpha*=p.lift;g.drawImage(im,r.hx-4,r.hy-2.5,8,6);g.restore();}
     }
-  }else if(p.kind==='strike' && p.t>.65 && !p.done){
+  }else if(p.kind==='strike' && p.t>.65 && (!p.done || p.drop>0)){
     g.save();g.globalAlpha*=groundEase((p.t-.65)/.2);
     if(p.t<1.9){
       const box=fieldFindImage('matches');
       if(box)g.drawImage(box,r.hx-2.4,r.hy-2.1,4.8,3.1);
     }
-    beam(g,l.hx,l.hy,l.hx+2.4,l.hy+2.6,.75,'#c9a577');
-    if(!p.light)shoreEllipse(g,l.hx+2.4,l.hy+2.6,.6,.7,'#714535',0);
+    const drop=p.drop||0;
+    const sx=drop?lerp(-9.5,-19,drop):l.hx,sy=drop?lerp(9,15,drop)-2.8*Math.sin(Math.PI*drop):l.hy;
+    const angle=.82+(p.inspect||0)*.40+drop*2.2;
+    const length=3.5+1.1*(p.inspect||0),ex=sx+length*Math.cos(angle),ey=sy+length*Math.sin(angle);
+    if(drop)g.globalAlpha*=1-groundEase((p.t-3.11)/.22);
+    beam(g,sx,sy,ex,ey,.75,'#c9a577');
+    if(!p.light)shoreEllipse(g,ex,ey,.6,.7,'#614b3e',0);
     g.restore();
   }else if(p.kind==='fuel' && !p.done){
     g.save();g.globalAlpha*=p.grip;
