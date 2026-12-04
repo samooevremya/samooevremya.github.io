@@ -12878,6 +12878,7 @@ function g3Draw(e, extra, target = ctx) {
     if (e.kind!=='human') return false;
     const opacity=extra?.opacity ?? 1;
     if(paintBedRest(target,e,opacity) || flatSleepingPlayer(target,e,opacity) || paintBedRise(target,e,opacity) || paintGuardSleep(target,e,opacity))return true;
+    if(e.sid==='slavaHunter' && paintWoundedHunter(target,e,opacity))return true;
     if(e.flatIndex!=null)flatActivityArt(target,e);
     if (e.wounded && !e.protectedResident) drawWinterFallen(target,e,1,opacity);
     else if (!paintMotionHuman(target,e,opacity)) paintRestingResident(target,e,opacity);
@@ -20757,7 +20758,8 @@ function groundEase(t){
 function tickGroundAction(dt){
   const a=groundAction;
   if(!a)return;
-  if(!P.alive || P.jumpT>0 || Math.hypot(IN.moveX,IN.moveY)>.1 || !los(P.x,P.y,a.x,a.y) || (a.work && !a.touched && !a.work.valid())){
+  if(!P.alive || P.jumpT>0 || Math.hypot(IN.moveX,IN.moveY)>.1 ||
+     (!(a.work?.site==='towerRelay' && S.flags.onLookout) && !los(P.x,P.y,a.x,a.y)) || (a.work && !a.touched && !a.work.valid())){
     groundAction=null;return;
   }
   a.t+=dt;
@@ -21556,7 +21558,16 @@ function hearthGesture(kind,t,front,struck,done,failed=false){
 }
 function paintHearthHands(g,p,hands){
   const l=hands[0],r=hands[1],x=(l.hx+r.hx)/2,y=(l.hy+r.hy)/2;
-  if(p.kind==='carve'){
+  if(p.kind==='aid'){
+    const im=fieldFindImage('medkit');
+    g.save();g.globalAlpha*=p.grip;
+    if(im)g.drawImage(im,l.hx-5,l.hy-3.6,10,7);
+    if(p.dress>0){
+      g.globalAlpha*=p.dress;
+      beam(g,r.hx-1.8,r.hy+1,r.hx+2,r.hy+1.6,2.8,'#dfd5b9');
+    }
+    g.restore();
+  }else if(p.kind==='carve'){
     drawWeaponLocal(g,{id:'knife',W:G3W.knife,main:[l.hx,l.hy],carryAngle:p.angle});
     if(p.lift>0){
       const im=fieldFindImage(p.id);
@@ -21649,6 +21660,7 @@ function winterWorkPose(){
   const a=groundAction,work=a?.work;
   if(!work || !P.alive)return null;
   const t=Math.max(0,a.t-a.approach),front=Math.min(21,dE(P,a));
+  if(work.kind==='relay' || work.kind==='aid')return relayFieldPose(work,t,front);
   if(work.kind==='stove'){
     if(t<work.loadTime)return hearthGesture('fuel',t,front,false,t>=hearthTiming.fuel.contact);
     const strike=t-work.loadTime;
@@ -28699,7 +28711,7 @@ function paintLookout(g,mapView,front=false){
     g.globalAlpha=.72;g.drawImage(district.snowStamp,left-16,top-17,83,44);
     g.globalAlpha=.48;g.drawImage(district.snowStamp,left+46,top-7,57,28);
     g.restore();
-    if(!mapView && (S.flags.flatStory?.installed?.towerRelay || layingFire?.radio)){
+    if(!mapView && (S.flags.flatStory?.installed?.towerRelay || layingFire?.radio || groundAction?.work?.site==='towerRelay')){
       const site=relaySites().find(s=>s.id==='towerRelay');
       drawRelayAt(g,site,...joint(site.x-t.x,site.y-t.y,height));
     }
@@ -33102,7 +33114,7 @@ function relaySite(){
     winterFloor(P.x,P.y)===winterFloor(s.x,s.y) && !S.flags.stationDeck && los(P.x,P.y,s.x,s.y)));
 }
 function installRelay(){
-  if(!layingFire?.radio)return;
+  if(!layingFire?.radio || groundAction)return;
   const s=relaySite();
   if(!s){msg('У водокачки ищи бойлер, на станции — платформу справа от лестницы, у вышки — верхнюю площадку после помощи Славе.');return;}
   const q=S.flags.flatStory;
@@ -33114,20 +33126,28 @@ function installRelay(){
     return true;
   }
   layingFire=null;
-  // The 2D collision volume below the elevated deck occludes ground-level reach tests.
-  if(s.id==='towerRelay')commit();else beginGroundAction('relayRadio',s,true,commit,14);
+  const work={kind:'relay',site:s.id,contact:1.85,end:2.38,valid:()=>relaySite()?.id===s.id};
+  beginGroundAction('relayRadio',s,true,commit,22,work);
 }
 function drawRelayAt(g,site,x,y){
   const q=S.flags.flatStory,installed=q?.installed?.[site.id];
-  if(!installed && !layingFire?.radio)return;
+  const action=groundAction?.work?.site===site.id?groundAction:null;
+  if(!installed && !layingFire?.radio && !action)return;
   const im=district.images.relayRadio,width=22,height=width*im.height/im.width;
   g.save();g.translate(x,y);
   if(installed)groundShadow(g,0,2,8.2,3.3,0,1);
-  else{g.globalAlpha=.48;g.setLineDash([3,3]);g.strokeStyle='#dec990';g.beginPath();g.ellipse(0,0,14,9,0,0,Math.PI*2);g.stroke();}
+  else if(action){
+    const t=action.t-action.approach,lower=groundEase((t-.32)/.64);
+    // Project the carried radio on the same surface as its final mounting point.
+    const carry=(1-lower)*.58;
+    g.translate((P.x-site.x)*carry,(P.y-site.y)*carry-4*(1-lower));
+    g.rotate((1-lower)*.36);
+    g.globalAlpha*=groundEase(t/.32);
+  }else{g.globalAlpha=.48;g.setLineDash([3,3]);g.strokeStyle='#dec990';g.beginPath();g.ellipse(0,0,14,9,0,0,Math.PI*2);g.stroke();}
   g.drawImage(im,-width*.46,-height*.66,width,height);g.restore();
 }
 function paintStoryRelays(inView){
-  if(!S.flags.flatStory?.installed && !layingFire?.radio)return;
+  if(!S.flags.flatStory?.installed && !layingFire?.radio && groundAction?.work?.kind!=='relay')return;
   for(const site of relaySites()){
     if(site.id!=='towerRelay' && inView(site.x,site.y,40))drawRelayAt(ctx,site,site.x,site.y);
   }
@@ -33157,6 +33177,7 @@ function restoreSlava(q){
     x:pos.x/T,y:pos.y/T,wpn:'hands',stay:1,ang:1.9});
   e.wounded=!q.rescued;e.storyMan=true;ents.push(e);
 }
+const slavaRiseDuration=2.4;
 function tickRelayEncounter(q,dt){
   if(q.stage==='relays' && !q.sos && dE(P,slavaFoot())<4*T && P.alive){
     q.sos=true;restoreSlava(q);
@@ -33169,7 +33190,21 @@ function tickRelayEncounter(q,dt){
   }
   const e=q.sos && byS('slavaHunter');
   if(!e)return;
-  if(!q.metSlava && !panel && P.alive && dE(P,e)<57){q.metSlava=true;talkSlava();}
+  if(e.slavaRise!=null){
+    e.slavaRise+=dt;
+    if(e.slavaRise<slavaRiseDuration)return;
+    delete e.slavaRise;
+    if(!q.departed && !panel && P.alive && dE(P,e)<60)talkSlava();
+  }
+  if(e.wounded && !panel && groundAction?.work?.kind!=='aid' && P.alive && !S.flags.onLookout && dE(P,e)<4*T &&
+      (e.nextPlea??0)<=environmentTime){
+    sayLine(e,'Мужик, помоги… Аптечка есть?');e.nextPlea=environmentTime+14;
+  }
+  if(!q.metSlava){
+    const beside=!panel && !groundAction && !S.flags.onLookout && P.alive && dE(P,e)<57;
+    e.greetingTime=beside?(e.greetingTime||0)+dt:0;
+    if(e.greetingTime>=1.65)talkSlava();
+  }
   if(!q.departed || q.slavaHome || panel?.e===e)return;
   const home=slavaHome(),foot=slavaFoot();
   if(dE(P,e)>20*T && dE(P,home)>20*T || dE(e,home)<14){
@@ -33181,14 +33216,22 @@ function tickRelayEncounter(q,dt){
 }
 function talkSlava(){
   const e=byS('slavaHunter'),q=S.flags.flatStory;
-  if(!e || !q)return;
+  if(!e || !q || e.slavaRise!=null || groundAction || S.flags.onLookout)return;
+  q.metSlava=true;
   if(!q.rescued){
     if(!cnt('medkit')){
       dialog(cardOf(e),[flatScript.rescue[0][1]],()=>[{t:'Держись. Я вернусь с аптечкой.',close:1}],'dialog',e);return;
     }
     flatExchange(e,'rescue',()=>{
       if(!cnt('medkit') || q.rescued)return;
-      take('medkit',1);q.rescued=true;e.wounded=false;save(true);talkSlava();
+      const valid=()=>e.alive && e.wounded && !q.rescued && cnt('medkit')>0 && !S.flags.onLookout &&
+        dE(P,e)<60 && los(P.x,P.y,e.x,e.y);
+      if(!valid())return;
+      e.bub=null;
+      beginGroundAction('medkit',e,false,()=>{
+        if(!valid())return false;
+        take('medkit',1);q.rescued=true;e.wounded=false;e.slavaRise=0;save(true);return true;
+      },0,{kind:'aid',valid,contact:2.45,end:2.96});
     });return;
   }
   if(!q.departed){
@@ -33218,6 +33261,76 @@ function storyPlateImage(){
     platePicture=new Image();platePicture.src=c.toDataURL();platePicture.className='b1ic';platePicture.alt='';
   }
   return platePicture.cloneNode(false);
+}
+
+// Both jobs use the actor's ordinary jacket, mittens and two-link arm reach.
+function relayFieldPose(work,t,front){
+  const aid=work.kind==='aid';
+  const release=groundEase((t-work.contact)/(work.end-work.contact));
+  const grip=groundEase(t/.42)*(1-release);
+  const settle=groundEase((t-.32)/.64);
+  const y=lerp(7,front-1.5,settle);
+  if(!aid){
+    const turn=groundEase((t-.97)/.20)*(1-groundEase((t-1.67)/.18))*Math.sin((t-.97)*9);
+    return {kind:'relay',t,bend:grip,grip,left:[-5,y-1],right:[4.4+2*turn,y-2+2.6*turn]};
+  }
+  const dress=groundEase((t-.59)/.42)*(1-release);
+  const wrap=dress*Math.sin((t-1)*6.8);
+  return {kind:'aid',t,bend:grip,grip,dress,left:[-5.7,y-4],right:[lerp(-2,2.6,dress)+2.3*wrap,y-2+1.8*wrap]};
+}
+
+// Use separate thigh and lower-leg crops: the full walking limb includes a
+// shoe, which would otherwise be repeated at each articulated joint.
+function hunterTrouser(g,atlas,sx,sy,sh,ax,ay,bx,by,width){
+  g.save();g.translate(ax,ay);g.rotate(-Math.atan2(bx-ax,by-ay));
+  g.drawImage(atlas,sx,sy,21,sh,-width/2,-.45,width,Math.hypot(bx-ax,by-ay)+.9);
+  g.restore();
+}
+function paintWoundedHunter(g,e,opacity){
+  if(!e.wounded && e.slavaRise==null)return false;
+  const art=winterResidentSkin(e),atlas=district.images.draggedResidents;
+  if(!art || !atlas)return false;
+  const t=e.slavaRise||0,brace=groundEase((t-.15)/.55),kneel=groundEase((t-.55)/.76);
+  const push=groundEase((t-1.38)/.77),settle=groundEase((t-1.92)/(slavaRiseDuration-1.92));
+  const low=1-push,side=1-brace,breath=.28*Math.sin(environmentTime*2.1)*low;
+  const call=e.bub && e.wounded?groundEase(Math.min(3.6-e.bub.life,e.bub.life)/.65):0;
+  const gait=GAIT.get(e)||motionIdle,shoulder=art.shoulder||8.4;
+  // Shift onto the planted palm, draw the near boot under the hips, then
+  // lift over that boot. All anchors are in the same ground coordinate frame.
+  const cx=(2.2+2.5*brace)*low,cy=(6.6+1.8*brace-3.8*kneel)*low+breath;
+  g.save();g.globalAlpha*=opacity;g.translate(e.x,e.y);g.rotate(e.ang-Math.PI/2);
+  if(SHADOWS && low) {
+    g.save();g.globalAlpha*=low*.55;g.drawImage(shadowStamp,-9,-14,24,29);g.restore();
+  }
+  for(const [index,sign] of [['l',-1],['r',1]]){
+    const foot=winterPoseFoot(gait,sign,e.ang);
+    const drawIn=sign>0?kneel:groundEase((t-1.2)/.83);
+    const bx=lerp(sign>0?6:-3,foot[0],drawIn),by=lerp(sign>0?-8.8:-13,foot[1],drawIn);
+    const hipX=cx+sign*3.6,hipY=cy-4.3*low;
+    const kneeX=lerp(hipX,bx,.53)+sign*(sign>0?4.7:1.4)*low;
+    const kneeY=lerp(hipY,by,.48)+2.8*kneel*low;
+    const sx=winterFallenColumn(e)*96+(sign<0?25:50);
+    hunterTrouser(g,atlas,sx,95,46,hipX,hipY,kneeX,kneeY,5.4);
+    hunterTrouser(g,atlas,sx,141,38,kneeX,kneeY,bx,by,4.55);
+    g.save();g.translate(bx,by);g.rotate(lerp(sign*.56,foot[3],drawIn));
+    g.drawImage(art.boot||art['leg_'+index],-2.15,-3.17,4.3,7.2);g.restore();
+  }
+  const turn=-.36*side+.28*brace*low;
+  const w=23.4-5.6*side-1.8*brace*low,h=26-5.4*low;
+  g.save();g.translate(cx,cy);g.rotate(turn);
+  g.drawImage(art.core,-w/2,-h*13.4/26,w,h);g.restore();
+  for(const [index,sign] of [['l',-1],['r',1]]){
+    const offset=sign*(shoulder-1.55);
+    const ax=cx+offset*Math.cos(turn),ay=cy-1+offset*Math.sin(turn);
+    const idle=winterFreeHand(gait,sign,shoulder,0);
+    // The right palm stays on the snow through the push. The left hand
+    // guards his ribs, then rests on the raised thigh.
+    const hx=sign>0?lerp(9.5,12.4,brace):lerp(-2.4-3*call,-5.3,kneel);
+    const hy=sign>0?lerp(3.7,5.1,brace):lerp(4.8+6*call,1.1,kneel);
+    const release=sign>0?groundEase((t-1.73)/.62):settle;
+    paintWorkingArm(g,art,index,ax,ay,lerp(hx,idle[0],release),lerp(hy,idle[1],release));
+  }
+  g.restore();return true;
 }
 
 // Objectives are resolved from the active save. NPCs can move and the case
