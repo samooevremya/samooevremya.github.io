@@ -3082,6 +3082,9 @@ function locAt(x, y) { return LOCATIONS.find(l => x >= l.bounds[0] && x <= l.bou
 const PACK_CELLS = 48, PACK_KG = 1.2, KNIFE_KG = .3;
 const carryLimit = (armor = S.armor) => armor === 'ar_zarya' ? 50 : 35;
 const isGun = id => !!ITEMS[id]?.weapon;
+// Earlier winter saves already included the knife as permanent equipment.
+function hasKnife(){return !BEREZKI || S.flags?.hasKnife!==false;}
+function defaultWeapon(){return hasKnife()?'knife':'hands';}
 function footprint(id) {
   if(id==='guitar')return [3,1];
   if (id === 'w_aksu' || id === 'w_obrez') return [3,1];
@@ -3108,7 +3111,7 @@ function restoreKit() {
       if (slot && has(id) && !S.flags.kit[slot]) S.flags.kit[slot] = id;
     }
   }
-  if (S.weapon !== 'hands' && S.weapon !== 'knife' && !has(S.weapon)) S.weapon = 'knife';
+  if (S.weapon !== 'hands' && !(S.weapon==='knife' && hasKnife()) && !has(S.weapon)) S.weapon=defaultWeapon();
   const active = kitSlot(S.weapon);
   if (active) S.flags.kit[active] = S.weapon;
   for (const [slot,id] of Object.entries(S.flags.kit)) {
@@ -3136,7 +3139,7 @@ function mountGear(id,index,draw) {
   else S.flags.kit[slot] = id;
 }
 function stowGear(id) {
-  if (id === S.weapon) setWeapon('knife');
+  if (id === S.weapon) setWeapon(defaultWeapon());
   S.flags.kit[kitSlot(id)] = null;
 }
 // A vacant slot accepts the first matching purchase or pickup. A deliberately
@@ -3186,7 +3189,7 @@ function repairCopies(copies,condition) {
 }
 function loadedMass(id,gun) { return gun ? (ITEMS[WP[id].ammo]?.w || 0)*gun.mag + ((gun.sights&1?1:0)+(gun.sights&2?1:0))*.18 : 0; }
 function weight() {
-  let kg=PACK_KG+KNIFE_KG;
+  let kg=PACK_KG+(hasKnife()?KNIFE_KG:0);
   for (const [id,n] of Object.entries(S.inv)) {
     kg+=(ITEMS[id]?.w || 0)*n;
     if (isGun(id)) for(let i=0;i<n;i++) kg+=loadedMass(id,gunCopy(id,i));
@@ -3281,7 +3284,7 @@ function take(id, n) {
   S.inv[id] = Math.max(0, cnt(id) - (n || 1)); if (!S.inv[id]) delete S.inv[id];
   while (beltCount(id) > cnt(id)) S.belt.splice(S.belt.indexOf(id), 1);
   if (!has(id)) {
-    if (S.weapon === id) setWeapon('knife');
+    if (S.weapon === id) setWeapon(defaultWeapon());
     const slot=kitSlot(id);
     if (slot && S.flags.kit?.[slot] === id) delete S.flags.kit[slot];
   }
@@ -5090,12 +5093,12 @@ function playerFire() {
   }
 }
 function cycleWeapon(dir) {
-  const own = ['knife', ...Object.keys(KIT_LABELS).map(kitItem).filter(Boolean), ...(has('guitar')?['guitar']:[]), 'hands'];
+  const own = [...(hasKnife()?['knife']:[]), ...Object.keys(KIT_LABELS).map(kitItem).filter(Boolean), ...(has('guitar')?['guitar']:[]), 'hands'];
   const i = own.indexOf(S.weapon);
   setWeapon(own[(i + (dir || 1) + own.length) % own.length]);
 }
 function setWeapon(w) {
-  if(BEREZKI && retiredWinterItems.has(w))return;
+  if((w==='knife' && !hasKnife()) || (BEREZKI && retiredWinterItems.has(w)))return;
   if (w !== 'hands' && w !== 'knife' && !has(w)) return;
   const slot = kitSlot(w);
   if (slot) S.flags.kit[slot] = w;
@@ -10069,7 +10072,7 @@ function drawInv2() {
     } else field.appendChild(el('span','gear-empty','—'));
     return field;
   };
-  rack.appendChild(slot('Костюм',S.armor)); rack.appendChild(slot('Нож','knife'));
+  rack.appendChild(slot('Костюм',S.armor)); rack.appendChild(slot('Нож',hasKnife()?'knife':null));
   for (const [key,label] of Object.entries(KIT_LABELS)) rack.appendChild(slot(label,kitItem(key)));
   eq.appendChild(rack);
   eq.appendChild(btn('wide',S.weapon==='hands'?'Руки свободны':'Освободить руки',()=>{setWeapon('hands');refresh();},S.weapon==='hands'));
@@ -10236,11 +10239,12 @@ function merchantRisk(){
   return recent.length>=2?1.10:1;
 }
 function tradeStock(e) {
-  if(BEREZKI&&e?.service)return serviceStock(e);
-  if (e) return Object.keys(e.inv).filter(id => ITEMS[id] && e.inv[id]>0 && !(BEREZKI && winterWorkwear[id])).map(id => ({
+  if(BEREZKI&&e?.service)return serviceStock(e).filter(row=>!isGun(row.id));
+  if (e) return Object.keys(e.inv).filter(id => ITEMS[id] && e.inv[id]>0 && !(BEREZKI && (winterWorkwear[id] || isGun(id)))).map(id => ({
     id,q:1,p:Math.max(purchaseCost((itemBasePrice(id) ?? ITEMS[id].sell ?? 1)*gearRetail(id)*(S.rep>=20?1.1:1.3)),sellPrice(id,false)+1),c:e.inv[id],cond:isGun(id)?vendorGun(e,id,0).cond:null
   }));
-  return STOCK.map(s=>({...s,p:purchaseCost(s.p*gearRetail(s.id)*merchantRisk()),c:99,cond:isGun(s.id)?TRADER_WCOND:null}));
+  const stock=BEREZKI?STOCK.filter(s=>ITEMS[s.id] && !isGun(s.id)):STOCK;
+  return stock.map(s=>({...s,p:purchaseCost(s.p*gearRetail(s.id)*merchantRisk()),c:99,cond:isGun(s.id)?TRADER_WCOND:null}));
 
 }
 function sellUnit(id) { return ITEMS[id].ammo ? Math.min(10, cnt(id)) : 1; }
@@ -14161,6 +14165,7 @@ function restoreContainer(o){
   o.looted=!!S.flags['st_'+o.stash];
   const remaining=S.flags['contents_'+o.stash];
   o.loot=o.looted?{}:{...(remaining || o.initialLoot)};
+  if(BEREZKI)removeWinterWeaponLoot(o.loot);
   if (!o.looted && !remaining && o.k==='crate') {
     for (const [id,n] of Object.entries(o.loot)) {
       if (ITEMS[id]?.ammo || id==='money') o.loot[id]=supplyCount(n);
@@ -17477,6 +17482,7 @@ function robNpc(e) {
     if (e.money) { S.money += e.money; got.push(e.money + ' RU'); e.money = 0; }
     const pockets={loot:e.inv,guns:e.guns,wcond:e.wcond};
     for(const id of Object.keys(e.inv)) {
+      if(BEREZKI && isGun(id))continue;
       const n=collectStock(pockets,id);
       if(n) got.push(ITEMS[id].n+' ×'+n);
     }
@@ -17585,7 +17591,7 @@ function drawPda() {
     pbody.appendChild(mapLegend());
   } else if (panel.tab === 'tasks') {
     const L = qList();
-    if (!L.length) pbody.appendChild(el('p', 'note', BEREZKI?'Заказы дают торговцы и главы поселений.':'Заданий нет. Поговори с Сидоровичем в бункере.'));
+    if (!L.length) pbody.appendChild(el('p', 'note', BEREZKI?'Заданий пока нет.':'Заданий нет. Поговори с Сидоровичем в бункере.'));
     L.sort((a, b) => (a.st === 'a' ? 0 : 1) - (b.st === 'a' ? 0 : 1)).forEach(q => {
       const r = el('div', 'row'), g = el('div', 'grow');
       g.appendChild(el('div', 'nm', q.n + (q.st === 'd' ? ' · выполнено' : q.st === 'f' ? ' · провалено' : ''))); g.appendChild(el('div', 'ds', q.d));
@@ -18642,7 +18648,7 @@ function rollFinds(source, shelfChoices){
         if(pick<0){id=item;break;}
       }
     }
-    if(!id)continue;
+    if(!id || isGun(id))continue;
     let count=1;
     if(id==='a9')count=ri(...winterTuning.pistolRounds);
     if(id==='matches')count=5;
@@ -18651,13 +18657,16 @@ function rollFinds(source, shelfChoices){
   return loot;
 }
 
+function removeWinterWeaponLoot(loot){
+  for(const id of Object.keys(loot))if(isGun(id))delete loot[id];
+}
 function winterBodyPockets(e){
   const loot=e.service?{}:{...e.inv};
+  removeWinterWeaponLoot(loot);
   const cash=Math.min(e.money||0,ri(...winterTuning.pocketCash));
   if(cash>0)loot.money=cash;
   const weapon=WP[e.wpn];
   if(weapon?.ammo){
-    loot[e.wpn]=(loot[e.wpn]||0)+1;
     const rounds=clamp(e.mag||0,0,weapon.mag);
     if(rounds)loot[weapon.ammo]=(loot[weapon.ammo]||0)+rounds;
   }
@@ -21402,7 +21411,7 @@ function paintWornWeapon(g,id,motion){
 }
 function paintWinterLoadout(g,inHand,motion){
   for(const slot of ['sidearm','knife']){
-    const id=slot==='knife'?'knife':kitItem(slot);
+    const id=slot==='knife'?(hasKnife()?'knife':null):kitItem(slot);
     if(id && id!==inHand)paintWornWeapon(g,id,motion);
   }
 }
@@ -22225,21 +22234,13 @@ const winterPeople=[
   ['flatChief','Виктор',818.2,14.9,'старший корпуса','leader'],['shoreSeller','Яков',391.4,101.8,'торговец посёлка'],
   ['shoreChief','Лука',403.8,101.9,'староста посёлка','leader']
 ];
-const winterOrders={
-  kmSeller:['Подкладки для смены','lining',2,'Вещевой склад на военной базе',160],
-  baseSeller:['Запас для караула','matches',5,'Брошенные рюкзаки вдоль дорог',20],
-  baseChief:['Мех для разведчиков','wolfHide',2,'Лес за разрушенной базой',220],
-  flatChief:['Чай для дежурных','tea',2,'Столы в заселённых домах',100],
-  shoreSeller:['Связка на растопку','wood',1,'Заброшенные квартиры в Берёзках',35],
-  shoreChief:['Оленьи рога','antler',1,'Лесные поляны вдали от посёлка',85]
-};
 const winterStaples=['medkit','bandage','sausage','cans','tea','coffee','wood','matches','a9'];
 function flatShop(e){return e?.sid==='flatChief' || e?.sid==='tamara';}
 function winterStockIds(e){
   if(flatShop(e))return ['medkit','bandage','sausage','cans','tea','coffee'];
   if(e.sid==='baseMedic')return ['medkit','bandage'];
   if(!['baseSeller','kmSeller','shoreSeller'].includes(e.sid))return [];
-  return Object.values(S.flags.orders||{}).includes('done')?[...winterStaples,'w_pm']:winterStaples;
+  return winterStaples;
 }
 function serviceStock(e){
   return winterStockIds(e).filter(id=>!flatShop(e)||e.inv[id]>0).map(id=>{
@@ -22257,19 +22258,15 @@ function winterPeopleRestore(){
   }
 }
 function winterJobs(){
-  const story=winterChapters.filter(chapter=>chapterState(chapter)).map(chapter=>{
+  return winterChapters.filter(chapter=>chapterState(chapter)).map(chapter=>{
     const q=chapterState(chapter);
     return {id:chapter.id,n:chapter.name,st:q.stage==='done'?'d':'a',d:chapter.description(q)};
   });
-  return story.concat(Object.entries(S.flags.orders||{}).map(([id,state])=>{
-    const [title,item,q,place,reward]=winterOrders[id];
-    return {id:'winter-'+id,n:title,title,st:state==='done'?'d':'a',d:place+' · '+ITEMS[item].n+' ×'+q+' · '+reward+' RU',desc:place+' · '+ITEMS[item].n+' ×'+q,who:winterPeople.find(p=>p[0]===id)[1]};
-  }));
 }
 function winterService(e){
-  const id=e.sid,order=winterOrders[id],state=(S.flags.orders||={})[id];
+  const id=e.sid;
   const group=id.startsWith('base')?'Сопротивление':'Выживальщики';
-  dialog({ent:e,n:e.name,grp:group,att:e.service},[residentGreeting(e,e.service+(order?' · '+order[0]:''))],()=>{
+  dialog({ent:e,n:e.name,grp:group,att:e.service},[residentGreeting(e,e.service)],()=>{
     const options=[];
     if(winterStockIds(e).length)options.push({t:'Торговать',fn:()=>openTrade(e)});
     if(id==='baseMedic'){
@@ -22288,15 +22285,6 @@ function winterService(e){
           if(S.money<cost)return;S.money-=cost;repairCopies([gun],100);if(S.weapon===gun.id&&gun.index===0)P.jam=0;closePanel();save(true);
         }});
       }
-    }
-    if(order&&state!=='done'){
-      const [title,item,q,place,reward]=order,details=ITEMS[item].n+' ×'+q+' · '+place+' · '+reward+' RU';
-      options.push({t:(state==='active'?'Сдать: ':'Взять заказ: ')+details,d:state==='active'&&cnt(item)<q,fn:()=>{
-        if(S.flags.orders[id]!==state)return;
-        if(state==='active'){if(cnt(item)<q)return;take(item,q);queueHandoff(P,e,item,q);S.money+=reward;S.flags.orders[id]='done';S.stats.q++;}
-        else S.flags.orders[id]='active';
-        winterBulletin(state==='active'?'Заказ выполнен':'Принят заказ',title,'job',title+' · '+(state==='active'?'заказ выполнен':details));closePanel();save(true);
-      }});
     }
     options.push(...winterLocalTopics(e),{t:'До встречи',close:1});return options;
   },'dialog',e);
@@ -22828,6 +22816,7 @@ function restoreFinds(){
     findShelves.set(records[key],shelf);stockedShelves.add(shelf);
     if(r===baseRooms[2]||r===westStore){const f=records[key];if(!f.liningsPlaced){f.loot.lining=2;f.liningsPlaced=true;}}
   }
+  for(const f of Object.values(records))removeWinterWeaponLoot(f.loot);
 }
 function shelfItemPoint(f,id){
   const shelf=findShelves.get(f);
@@ -32522,7 +32511,7 @@ const flatScript={
     ["npc", "Спасибо, Витя. Держи ещё охапку, в дороге пригодится. Принеси мне одну оленью шкуру и кейс с медикаментами. За площадкой, к югу, пустой корпус. Кейс там, на полу в одной из квартир. Светлый, с красным крестом. В том доме печи давно остыли. Перед выходом погрейся у постовых."],
     ["me", "С охотой я понял, тёть Тамар, а почему заказ не доставили напрямую к вам?"],
     ["npc", "Скажу только одно, милок. Каждый крутится по-своему, и каждому нужно немного больше, чем остальным. Так что закроем тему."],
-    ["npc", "И вот ещё чего. Ты же не пойдёшь на оленей с голыми руками, правильно? Держи ПМ и шестнадцать патронов. Что добудешь, то и приноси, я запомню. И вот тебе ещё аптечку и бинт на всякий случай."],
+    ["npc", "И вот ещё чего. Ты же не пойдёшь на оленей с голыми руками, правильно? Держи нож для разделки, ПМ и шестнадцать патронов. Что добудешь, то и приноси, я запомню. И вот тебе ещё аптечку и бинт на всякий случай."],
     ["me", "Что ж, я понял. За оружие и медицину спасибо, тёть Тамар!"]
   ],
   delivery:[
@@ -32688,7 +32677,7 @@ function flatTalk(e,work){
   if((stage==='guard'||stage==='report') && id==='tamara'){
     if(stage==='guard'){q.stage='report';delete q.line;save(true);}
     flatExchange(e,'report',()=>{
-      flatPlaceCase();flatSupplies({wood:1,w_pm:1,a9:16,medkit:1,bandage:1});flatAdvance('hunt');
+      S.flags.hasKnife=true;flatPlaceCase();flatSupplies({wood:1,w_pm:1,a9:16,medkit:1,bandage:1});flatAdvance('hunt');
     });return;
   }
   if(stage==='delivery' && id==='tamara'){
@@ -33032,8 +33021,8 @@ function makeDistrict(){
 const fishingNames=['Илья','Павел','Денис','Макар','Никита','Олег','Тимофей','Юрий','Артём','Борис','Антон','Василий'];
 function winterNew(difficulty){
   const story=!marshPreview&&!basePreview&&!shorePreview;
-  return {v:1,difficulty:difficultyKey(difficulty),...(marshPreview?tilePoint(...marshFork):basePreview?tilePoint(260,454.8):shorePreview?tilePoint(389.2,109.8):flatPoint(2,2.95,2.95)),hp:100,min:marshPreview||basePreview?660:shorePreview?600:510,money:0,inv:story?{ar_jacket:1}:{ar_jacket:1,w_pm:1,a9:16,bandage:2,cans:1,medkit:1,wood:1,matches:5},
-    weapon:'hands',armor:'ar_jacket',belt:[],mag:story?{}:{w_pm:8},q:{},q2:{},stats:{kS:0,kM:0,q:0,art:0},flags:{...(story&&{flatStory:{stage:"wake",hides:0}}),warmth:100,stationLayout:1,atlasLayout:3,fisherName:fishingNames[ri(0,fishingNames.length-1)]},campaign:{stage:'district',wounds:{}},
+  return {v:1,difficulty:difficultyKey(difficulty),...(marshPreview?tilePoint(...marshFork):basePreview?tilePoint(260,454.8):shorePreview?tilePoint(389.2,109.8):flatPoint(2,2.95,2.95)),hp:100,min:marshPreview||basePreview?660:shorePreview?600:510,money:0,inv:story?{ar_jacket:1}:{ar_jacket:1,a9:16,bandage:2,cans:1,medkit:1,wood:1,matches:5},
+    weapon:'hands',armor:'ar_jacket',belt:[],mag:{},q:{},q2:{},stats:{kS:0,kM:0,q:0,art:0},flags:{hasKnife:false,...(story&&{flatStory:{stage:"wake",hides:0}}),warmth:100,stationLayout:1,atlasLayout:3,fisherName:fishingNames[ri(0,fishingNames.length-1)]},campaign:{stage:'district',wounds:{}},
     news:[],rep:0,dead:{},fog:''};
 }
 const winterResidents=[
@@ -33056,6 +33045,11 @@ function winterRestore(d){
   resetSharedMotion();resetHeroPause();resetRoadMotion();resetShoreMotion();resetPersonalMotion();resetDailyMotion();brushEntry=null;resetBranchContact();coldPuffs.length=loosePowder.length=0;breathDelay=.45;
   S=d;
   S.difficulty='normal';
+  // Earlier versions stored service orders as plain journal messages.
+  if(S.flags.orders){
+    const retired=/^(?:Подкладки для смены|Запас для караула|Мех для разведчиков|Чай для дежурных|Связка на растопку|Оленьи рога) · /;
+    S.news=S.news.filter(note=>!retired.test(note.x));
+  }
   const order=S.flags.flatStory;
   if(order?.hides>0){
     order.hides=1;
@@ -33084,7 +33078,7 @@ function winterRestore(d){
     for(const value of Object.values(record))if(value && typeof value==='object')cleanStock(value);
   }
   cleanStock(S);
-  if(retiredWinterItems.has(S.weapon))S.weapon='knife';
+  if(retiredWinterItems.has(S.weapon))S.weapon=defaultWeapon();
   if(S.flags.kit){
     delete S.flags.kit.primary;
     delete S.flags.kit.grenade;
@@ -33162,6 +33156,7 @@ function winterRestore(d){
   for(const b of S.flags.fieldBodies||[]){
     if(b.name==='Егор' && b.fac==='loner' && S.dead.fisher)b.name=S.flags.fisherName;
     const restored={...b,loot:{...b.loot}};
+    if(restored.kind!=='sack')removeWinterWeaponLoot(restored.loot);
     if (restored.kind==='human' && !restored.sid) {
       // Earlier bodies sometimes only stored the resident's display name.
       restored.sid=[...winterPeople,...winterResidents].find(([id,name])=>(name || S.flags.fisherName)===restored.name)?.[0];
