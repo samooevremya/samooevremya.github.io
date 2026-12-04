@@ -13745,7 +13745,7 @@ function paintMotionHuman(target,e,opacity){
     const spread=sign*(4.6+low);
     if(BEREZKI)drawWinterLeg(target,art,index,sign,foot,care?(g.low||0):low,buried);
     else motionSegment(target,art['leg_'+index],spread,.8,foot[0],foot[1],6+low*.6,7*buried);
-    let ax=sign*(shoulder-1.35*tuck-(BEREZKI?1.55:0)),ay=-1+lean+1.6*tuck+ax*Math.sin(torsoTurn);
+    let ax=(door?.shift||0)+sign*(shoulder-1.35*tuck-(BEREZKI?1.55:0)),ay=-1+lean+2.3*(door?.push||0)+1.6*tuck+ax*Math.sin(torsoTurn);
     let hx=sign*(8.6+low),hy=7-sign*swing*(2.1+1.2*(g.run||0))*(g.forward??1)+lean;
     if(BEREZKI)[hx,hy]=winterFreeHand(g,sign,art.shoulder||8.4,lean);
     if(free){
@@ -13777,7 +13777,10 @@ function paintMotionHuman(target,e,opacity){
       const hand=winterFreeHand(g,sign,shoulder,lean);
       hx=lerp(hx,hand[0],release);hy=lerp(hy,hand[1],release);
     }
-    if(door?.reach && sign===door.hand && !guitar){
+    if(door?.palms && !w && !guitar){
+      const [x,y]=door.palms[sign>0?1:0];
+      hx=lerp(hx,x,door.push);hy=lerp(hy,y,door.push);
+    }else if(door?.reach && sign===door.hand && !guitar){
       hx=lerp(hx,door.x,door.reach);hy=lerp(hy,door.y,door.reach);
     }
     if(wrist){
@@ -13831,7 +13834,7 @@ function paintMotionHuman(target,e,opacity){
     }
     const cover=duck && sign>0 && !guitar && !twoHands && (!playerGear || !IN.fire && !IN.aimStick?.active && !IN.btnFire);
     if(cover){hx=lerp(hx,3,duck);hy=lerp(hy,16,duck);}
-    const loose=BEREZKI && !(balance?.rail && Math.sign(balance.rail[0])===sign) && !cover && !sharedGrip && !pauseGrip && !roadGrip && !shoreGrip && !personal && !fishing && !(brush && sign===brush.side) && !(gesture?.weight && sign>0) && !(door?.reach && sign===door.hand) && wrist<.02 && rub+reach<.04 && !w?.reloadPose && !ground && !hearth && !pull && !search && !care && !guitar && !['net','mendNet','oar','sweep'].includes(e.shoreAction) &&
+    const loose=BEREZKI && !(balance?.rail && Math.sign(balance.rail[0])===sign) && !cover && !sharedGrip && !pauseGrip && !roadGrip && !shoreGrip && !personal && !fishing && !(brush && sign===brush.side) && !(gesture?.weight && sign>0) && !(door?.reach && sign===door.hand) && !door?.push && wrist<.02 && rub+reach<.04 && !w?.reloadPose && !ground && !hearth && !pull && !search && !care && !guitar && !['net','mendNet','oar','sweep'].includes(e.shoreAction) &&
       (!w || sign>0 && w.grip==='one' && g.ready<.05 && reload<.02);
     let ex,ey;
     if(BEREZKI){
@@ -13860,7 +13863,7 @@ function paintMotionHuman(target,e,opacity){
     }
     hands.push({index,hx,hy,ex,ey,loose});
   }
-  target.save();target.translate(0,lean+breath+.85*tuck);target.rotate(torsoTurn);
+  target.save();target.translate(door?.shift||0,lean+breath+.85*tuck+2.3*(door?.push||0));target.rotate(torsoTurn);
   if(BEREZKI)target.scale(torsoWidth*.95,.91-.045*tuck-low*.12-bendDepth*.13);
   const rollY=(journey?.roll||0)+(g.rollY||0)+(road?.roll||0);
   const packShift=(g.pack||0)*1.3;
@@ -13967,7 +13970,7 @@ function paintMotionHuman(target,e,opacity){
   if(hearth?.light)paintMatchLight(target,hearth,hands[0]);
   if(BEREZKI && w?.id==='w_obrez' && !wrist && !pause && !shared){
     // The stock can cross the hood during a turn or reload. The hood is above the hands.
-    target.save();target.translate(0,lean+breath+.85*tuck);target.rotate(torsoTurn);
+    target.save();target.translate(door?.shift||0,lean+breath+.85*tuck+2.3*(door?.push||0));target.rotate(torsoTurn);
     target.scale(torsoWidth*.95,.91-.045*tuck-low*.12);
     target.translate(0,art.neckY);target.rotate(g.look||0);
     target.drawImage(art.head,-11.7,-13.4-art.neckY,23.4,26);target.restore();
@@ -17325,7 +17328,11 @@ let panel = null;
 const ov = $('ov'), pbody = $('pbody'), ptitle = $('ptitle'), ptabs = $('ptabs');
 function openPanel(kind, title, tabs) {
   stopPlayingGuitar();
-  if(BEREZKI && P && outdoorGestures.has(P))outdoorGestures.get(P).wave=null;
+  if(BEREZKI && P && outdoorGestures.has(P)){
+    const s=outdoorGestures.get(P);
+    s.wave=null;s.pocket=0;
+    if(kind==='pda')s.notice=false;
+  }
   panel?.unmountMap?.();
   if(BEREZKI && (panel?.kind==='loot' || panel?.kind==='locker'))gearSound('search',null);
   if(BEREZKI && kind==='locker')gearSound('search','searchMetal');
@@ -20248,6 +20255,7 @@ function updateWinterHud(){
   if(!inei.hidden)updateInei();
   const storm=S.flags.blizzard;
   if(storm?.stage==='front'){
+    signalPocketPager(winterAlerts[0]?.kind==='weather'?winterAlerts[0]:null);
     const inside=!!winterShelter(P),key=inside?'sheltered':'exposed';
     if(shownWinterAlert!==key){
       shownWinterAlert=key;H.quest.dataset.notice='weather';
@@ -20265,6 +20273,7 @@ function updateWinterHud(){
   if(shownWinterAlert===head && (!warning || H.quest.lastChild?.textContent===text))return;
   shownWinterAlert=head;H.quest.replaceChildren();
   if(head){
+    signalPocketPager(head);
     H.quest.dataset.notice=head.kind;
     H.quest.append(el('strong','winter-alert-title',head.title));
     if(text)H.quest.append(el('span','winter-alert-text',text));
@@ -20398,7 +20407,7 @@ function tickWristWipe(dt){
 const outdoorGestures=new WeakMap();
 function outdoorState(){
   let s=outdoorGestures.get(P);
-  if(!s){s={smoke:0,side:1,wait:0,wave:null};outdoorGestures.set(P,s);}
+  if(!s){s={smoke:0,side:1,wait:0,wave:null,pocket:0,notice:false,crouched:0,stand:0,edge:0};outdoorGestures.set(P,s);}
   return s;
 }
 function rememberFarewell(conversation){
@@ -20423,13 +20432,64 @@ function smokeAtFace(){
   }
   return null;
 }
+function signalPocketPager(alert){
+  if(!alert || alert.signalled || !P || !heroActions || reducedCameraMotion.matches)return;
+  alert.signalled=true;
+  if(panel?.kind!=='pda')outdoorState().notice=true;
+}
+function facingPitEdge(){
+  const room=winterFloor(P.x,P.y),pit=room?.pit;
+  if(!pit || P.pitSlip || pitBoardsAt(P.x,P.y,room))return false;
+  const dx=clamp(P.x,pit.x,pit.x+pit.w)-P.x,dy=clamp(P.y,pit.y,pit.y+pit.h)-P.y;
+  const distance=Math.hypot(dx,dy);
+  return distance>=P.r-.5 && distance<P.r+13 &&
+    dx*Math.cos(P.ang)+dy*Math.sin(P.ang)>.76*distance;
+}
+function tickFieldGestures(s,dt){
+  if(P.crouch){
+    s.stand=0;s.crouched=weight()>carryLimit()?Math.min(1.2,s.crouched+dt):0;
+  }else{
+    if(s.crouched>=.85 && weight()>carryLimit())s.stand=.88;
+    s.crouched=0;s.stand=Math.max(0,s.stand-dt);
+  }
+  if(s.notice && !s.stand && !s.pocket){
+    s.pocket=1.06;s.notice=false;
+  }
+  s.pocket=Math.max(0,s.pocket-dt);
+  const still=!P.crouch && !gaitOf(P).moving && Math.hypot(IN.moveX,IN.moveY)<.08;
+  s.edge=still && !s.pocket && !s.stand && facingPitEdge()?Math.min(3,s.edge+dt):0;
+}
+function fieldGesturePose(s){
+  // A long gun occupies both hands. The glance and weight transfer can still play.
+  const brace=s.stand?groundEase(s.stand/.78):groundEase((s.crouched-.53)/.32);
+  const edge=gestureWindow(s.edge,.37,2.72,.54);
+  if(!brace && !s.pocket && !edge)return null;
+  const free=weaponLocal(P)?.grip!=='two';
+  if(brace){
+    return {kind:'packRise',k:brace,bend:.48*brace,lean:1.1*brace,twist:.20*brace,nod:.36*brace,roll:-2*brace,
+      hands:free?[null,[7.6,9.5]]:null};
+  }
+  if(s.pocket){
+    const t=1.06-s.pocket,k=gestureWindow(t,.08,1.03,.24);
+    return {kind:'pager',k,head:-.32*k,nod:.88*gestureWindow(t,0,.90,.21),twist:-.11*k,
+      hands:free?[null,[3.7,6.5]]:null};
+  }
+  const k=edge;
+  if(k>.001)return {kind:'pitLook',k,bend:.55*k,lean:2.1*k,twist:.15*k,head:-.12*k,nod:.95*k,
+    hands:free?[null,[8.9,3.5]]:null};
+  return null;
+}
 function tickOutdoorGestures(dt){
   tickWristWipe(dt);
   const s=outdoorState();
   if(!heroActions || reducedCameraMotion.matches || !sharedReady(P) || heroMove || layingFire?.kind ||
      panel || title.open || P.sit || P.sprinting || winterWristLift()>.02 || winterDoorPose() || S.weapon==='guitar'){
-    s.smoke=0;s.fire=null;s.wait=0;s.wave=null;return;
+    s.smoke=0;s.fire=null;s.wait=0;s.wave=null;
+    s.edge=s.stand=s.crouched=s.pocket=0;
+    if(!panel || panel.kind==='pda')s.notice=false;
+    return;
   }
+  tickFieldGestures(s,dt);
   s.wait-=dt;
   if(s.wait<=0){
     s.fire=smokeAtFace();s.wait=.10;
@@ -20457,6 +20517,7 @@ function outdoorPose(){
     return {kind:'smoke',k,twist:s.side*.23*k,head:s.side*.69*k,nod:.52*k,tuck:k,
       hands:[null,[-2.5,7.8]]};
   }
+  const field=fieldGesturePose(s);if(field)return field;
   const a=s.wave;if(!a?.started)return null;
   const dir=angD(P.ang,Math.atan2(a.e.y-P.y,a.e.x-P.x));
   // At the back seam +π and −π are the same bearing; keep the original shoulder.
@@ -23459,10 +23520,20 @@ function toggleWinterDoor(action){
   const [lateral]=localVector(P,lerp(ends.ax,ends.bx,.87)-P.x,lerp(ends.ay,ends.by,.87)-P.y-5);
   const hand=S.weapon==='hands' && lateral<0?-1:1;
   doorGesture={p,hand,leafSide,time:0,duration:p.kind==='slide'?.60:.46,handle:true};
+  if(p.kind==='slide' && heroActions && !reducedCameraMotion.matches && S.weapon==='hands'){
+    // Pick the accessible part of this panel, even when closing from the jamb.
+    const u=clamp(((P.x-ends.ax)*(ends.bx-ends.ax)+(P.y-ends.ay)*(ends.by-ends.ay))/
+      ((ends.bx-ends.ax)**2+(ends.by-ends.ay)**2),.09,.91);
+    const gx=lerp(ends.ax,ends.bx,u),gy=lerp(ends.ay,ends.by,u);
+    if(dst(P.x,P.y,gx,gy)<=26){
+      doorGesture.grip=u;doorGesture.duration=.78;
+    }
+  }
 }
 function tickDoorLeaves(dt){
   for(const p of winterPassages){
     if(p.open===p.target){p.blocked=false;continue;}
+    if(doorGesture?.p===p && doorGesture.grip!=null && doorGesture.time<.14)continue;
     const speed=p.kind==='slide'?2.65:3.65;
     const next=clamp(p.open+dt*speed*(p.target?1:-1),0,1);
     const leaves=p.sides.map(side=>doorPanelEnds(p,side,next));
@@ -23537,6 +23608,18 @@ function winterDoorPose(){
   if(!a.handle)return {weight:k,reach:0,x:0,y:0};
   const side=a.leafSide;
   const {ax,ay,bx,by}=doorPanelEnds(p,side);
+  if(a.grip!=null && S.weapon==='hands' && heroActions && !reducedCameraMotion.matches){
+    const [cx,cy]=localVector(P,lerp(ax,bx,a.grip)-P.x,lerp(ay,by,a.grip)-P.y-3);
+    const [tx,ty]=localVector(P,p.ny,-p.nx),pull=(p.target?1:-1)*side;
+    const contact=groundEase(a.time/.14)*groundEase((27-Math.hypot(cx,cy))/10)*
+      groundEase((cy+4)/9)*groundEase((.58-a.time)/.17);
+    const push=contact*(.70+.30*groundEase((a.time-.08)/.16));
+    const palm=s=>{
+      const offset=s*4.1*(tx<0?-1:1);
+      return [clamp(cx+tx*offset,s*6-15,s*6+15),clamp(cy+ty*offset,0,16)];
+    };
+    return {hand:a.hand,weight:0,reach:0,push,palms:[palm(-1),palm(1)],shift:tx*pull*push*2.1};
+  }
   const dx=lerp(ax,bx,.87)-P.x,dy=lerp(ay,by,.87)-P.y-5;
   const heading=P.ang-Math.PI/2,c=Math.cos(heading),s=Math.sin(heading);
   const x=dx*c+dy*s,y=-dx*s+dy*c,hand=S.weapon==='hands'?a.hand:1;
