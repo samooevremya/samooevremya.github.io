@@ -4007,8 +4007,13 @@ function npcBarrier(from,dx,dy,limit,target,vision=false){
       if(Math.abs(lateral)<4.2 && along>=near && along<=far)hit=along-Math.sqrt(4.2**2-lateral**2);
     }
     const solids=walkSolids.get(cell),props=propCells.get(cell);
-    if(solids)for(const o of solids)if(o.solid && !(vision==='witness' && (fittingHeight[o.fitting]<18 || o.belowLamp || ['fireRing','roastingPit'].includes(o.k))) && !(BEREZKI && vision==='light' && (o.belowLamp || (from===P && (S.flags.onLookout&&o.belowLookout || S.flags.stationDeck&&o.underDeck)) || ((from===FIRE || from===shoreFire) && (o.fitting==='bench' || o.k==='spitPost')) || ['yardUpright','yardSeat','yardFrame','fishingHole','fireRing','roastingPit'].includes(o.k))) && !(vision && o.k==='fence' && !o.opaque && o.material!=='concreteWire' && o.material!=='stockade'))
-      hit=Math.min(hit,rayBox(o,x,y,dx,dy,near,far));
+    if(solids)for(const o of solids){
+      // Rails constrain movement and shots; NPCs can see between the uprights.
+      if(BEREZKI && (vision===true || vision==='witness' && from!==P) &&
+         (o.stairEdge || o.k==='stairRail' || o.k==='lookoutRail'))continue;
+      if(o.solid && !(vision==='witness' && (fittingHeight[o.fitting]<18 || o.belowLamp || ['fireRing','roastingPit'].includes(o.k))) && !(BEREZKI && vision==='light' && (o.belowLamp || (from===P && (S.flags.onLookout&&o.belowLookout || S.flags.stationDeck&&o.underDeck)) || ((from===FIRE || from===shoreFire) && (o.fitting==='bench' || o.k==='spitPost')) || ['yardUpright','yardSeat','yardFrame','fishingHole','fireRing','roastingPit'].includes(o.k))) && !(vision && o.k==='fence' && !o.opaque && o.material!=='concreteWire' && o.material!=='stockade'))
+        hit=Math.min(hit,rayBox(o,x,y,dx,dy,near,far));
+    }
     if(props)for(const p of props){
       if((vision==='light' || vision==='witness') && p.vaultable)continue;
       hit=Math.min(hit,propRay(p,x,y,dx,dy,near,far));
@@ -5549,7 +5554,10 @@ function updatePlayer(dt) {
   survival(dt);
   if (!P.alive) return;
   if (!BEREZKI) plusTick(dt);
-  if (P.reload > 0) { P.reload -= dt; if (P.reload <= 0) finishReload(); }
+  if (P.reload > 0) {
+    P.reload=Math.max(0,P.reload-dt);
+    if(P.reload===0)finishReload();
+  }
   // движение
   const seated=BEREZKI && tickBench(dt);
   let mx = seated?0:IN.moveX, my = seated?0:IN.moveY;
@@ -20093,10 +20101,12 @@ function winterWristLift(){
   if(!inei || inei.hidden)return 0;
   return groundEase((wristMotion.currentTime||0)/wristLiftMs);
 }
-function canReadInei(){
+function canHoldInei(){
   return P?.alive && !title.open && !panel && !controlEditor.open && !groundAction &&
-    !layingFire?.kind && !bodyGrip && !draggedBody && !bodySearch && !selfCare &&
-    !P.knifeSwing && !P.reload && !P.shotFlash;
+    !layingFire?.kind && !bodyGrip && !draggedBody && !bodySearch && !selfCare;
+}
+function canReadInei(){
+  return canHoldInei() && !P.knifeSwing && !(P.reload>0) && !(P.shotFlash>0);
 }
 function showInei(){
   if(!inei)return;
@@ -20109,13 +20119,16 @@ function showInei(){
   if(raised){inei.hidden=false;updateInei();}
   const position=clamp(wristMotion.currentTime??0,0,wristLiftMs);
   const target=raised?wristLiftMs:0;
+  // A second input can arrive before the browser applies the previous play or pause.
+  wristMotion.cancel();
+  wristMotion.currentTime=position;
   if(reducedCameraMotion.matches || position===target){
     wristMotion.pause();
     wristMotion.currentTime=target;
     inei.hidden=!raised;
   }else{
     // Give a re-lift the same duration, starting at the wrist's current position.
-    wristMotion.updatePlaybackRate(raised?(target-position)/wristLiftMs:-1.4);
+    wristMotion.playbackRate=raised?(target-position)/wristLiftMs:-1.4;
     wristMotion.play();
   }
 }
@@ -20179,10 +20192,10 @@ function installWinterHud(){
     {transform:'translate(-50%,14%) rotate(-10deg)'}
   ],{duration:wristLiftMs,fill:'both'});
   wristMotion.pause();wristMotion.currentTime=0;
-  wristMotion.onfinish=()=>{if(ineiPointer===null&&!ineiKey&&wristMotion.currentTime===0)inei.hidden=true;};
+  wristMotion.onfinish=()=>{if(wristMotion.currentTime<=0&&inei.getAttribute('aria-hidden')==='true')inei.hidden=true;};
   const wrist=$('b-inei');
   wrist.onpointerdown=e=>{
-    if(e.button!==0||ineiPointer!==null||!canReadInei())return;
+    if(e.button!==0||ineiPointer!==null||!canHoldInei())return;
     e.preventDefault();e.stopPropagation();ineiPointer=e.pointerId;wrist.setPointerCapture(e.pointerId);showInei();
   };
   wrist.onpointerup=wrist.onpointercancel=wrist.onlostpointercapture=e=>{
@@ -20191,10 +20204,11 @@ function installWinterHud(){
   H.quest.setAttribute('role','status');H.quest.setAttribute('aria-live','polite');
 }
 function updateWinterHud(){
-  if(!inei.hidden){
-    if(!canReadInei())lowerInei();
-    else updateInei();
+  if(ineiKey || ineiPointer!==null){
+    if(canHoldInei())showInei();
+    else lowerInei();
   }
+  if(!inei.hidden)updateInei();
   const storm=S.flags.blizzard;
   if(storm?.stage==='front'){
     const inside=!!winterShelter(P),key=inside?'sheltered':'exposed';
@@ -22427,6 +22441,13 @@ function drawWildLegs(g,e,skin,up,roll,scrape){
     }
   }
 }
+// Keep the muzzle, ears and outstretched foreleg from the same 162 × 93 sprite.
+let harvestedDeer;
+function deerWithoutAntlers(im){
+  return harvestedDeer??=wildPart(im,[[0,0],[85,0],[86,29],[113,38],[129,42],[134,43],
+    [138,42],[143,44],[149,48],[162,48],[162,68],[138,68],[135,62],[131,62],[126,66],
+    [101,70],[99,79],[100,81],[96,83],[87,83],[79,80],[68,75],[0,93]]);
+}
 function wildSprite(e,dead){
   const im=district.images[e.species];if(!im)return;
   const a=wildAnatomy[e.species],scale=a.length/im.width,g=ctx,q=!dead&&e.gait;
@@ -22440,7 +22461,8 @@ function wildSprite(e,dead){
       g.translate(0,-Math.sin(Math.PI*t)*1.1);
       g.globalAlpha*=1-.17*settle;g.scale(1,1-.22*settle);
     }
-    g.drawImage(im,-a.length/2,-im.height*scale/2,a.length,im.height*scale);g.restore();return;
+    const sprite=dead && e.species==='deer' && !(e.loot?.antler>0)?deerWithoutAntlers(im):im;
+    g.drawImage(sprite,-a.length/2,-im.height*scale/2,a.length,im.height*scale);g.restore();return;
   }
   const deer=e.species==='deer',skin=wildSkin(e.species,im);
   const cycle=q.phase*2*Math.PI,run=q.fast*q.drive,beat=Math.sin(cycle)*q.drive;
@@ -23489,7 +23511,10 @@ function makeApartments() {
         if(!blocked)district.stairs.push(flight);
         edges.add(up?1.52:-1.52);edges.add(0);
       }
-      for(const offset of edges)wall(r.stairX+offset,r.stairY,.10,2.86).stairEdge=true;
+      for(const offset of edges){
+        const rail=wall(r.stairX+offset,r.stairY,.10,2.86);
+        rail.stairEdge=true;rail.opaque=false;
+      }
       if(n===3 && !abandoned){
         // Keep the original collision and stash positions under the shared stair sprite.
         fit('cupboard',r.stairX+.82,r.stairY+1.70,Math.PI/2).inStairBarricade=true;
