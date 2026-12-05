@@ -4931,25 +4931,33 @@ function drawPlayerAim() {
 }
 // Keep the ground, actor and baked shadows directly beneath a projecting roof visible.
 const eaveView=document.createElement('canvas');
-eaveView.width=eaveView.height=120;
+eaveView.width=eaveView.height=256;
 const eaveCtx=eaveView.getContext('2d');
+function eaveWindow(h,lift){
+  if(!lift || P.y>=h.y*T)return {size:72,fade:1};
+  const [,ry]=residencePoint(h.x*T,h.y*T,lift);
+  // Fade in over part of the overhang: low cottage eaves are only a step deep.
+  const ramp=clamp((h.y*T-ry)*.9,22,34);
+  return {size:h.storeys>1?200:128,fade:clamp((P.y+16-ry)/ramp,0,1)};
+}
 function captureEave(h){
   const w=h.w*T,d=h.h*T;
   const gap=Math.max(h.x*T-P.x,P.x-(h.x*T+w),h.y*T-P.y,P.y-(h.y*T+d));
   const lift=h.residenceWalls && perspective?roofLift(h):0;
   const reach=lift && P.y<h.y*T?47+residenceTilt*lift/(1+lift):47;
   if(gap>reach || h.a<.03)return false;
-  if(lift && h.storeys===1 && P.y<h.y*T){
-    const [rx,ry]=residencePoint(h.x*T,h.y*T,lift);
-    // The full eave already uncovers the yard. A second, actor-sized cut would bite into the roof.
-    if(residenceYardReveal(h,rx,ry,w*(1+lift))===1)return false;
-  }
-  const m=ctx.getTransform(),left=P.x-36,top=P.y-36;
-  eaveCtx.clearRect(0,0,120,120);
-  eaveCtx.drawImage(ctx.canvas,m.a*left+m.e,m.d*top+m.f,72*m.a,72*m.d,0,0,120,120);
+  // Behind a tall block the projected roof covers a whole strip of yard. Open
+  // a wide, soft window there so the ground reads under the actor, and fade
+  // it in with the depth under the eave instead of cutting the roof away.
+  const {size,fade}=eaveWindow(h,lift);
+  if(!fade)return false;
+  const m=ctx.getTransform(),left=P.x-size/2,top=P.y-size/2;
+  eaveCtx.clearRect(0,0,256,256);
+  eaveCtx.drawImage(ctx.canvas,m.a*left+m.e,m.d*top+m.f,size*m.a,size*m.d,0,0,256,256);
   eaveCtx.globalCompositeOperation='destination-in';
-  eaveCtx.drawImage(canopyWindow,0,0,120,120);
+  eaveCtx.drawImage(canopyWindow,0,0,256,256);
   eaveCtx.globalCompositeOperation='source-over';
+  eaveView.size=size;eaveView.fade=fade;
   return true;
 }
 function roofHidden(h) {
@@ -5250,15 +5258,16 @@ function render() {
     const underEave=captureEave(h);
     if (perspective && ART) drawRaisedHouse(h, i);
     else drawHouseRoof(ctx, h, i, 1);
+    const eave=eaveView.size;
     if(underEave){
-      ctx.globalAlpha=1;ctx.drawImage(eaveView,P.x-36,P.y-36,72,72);
+      ctx.globalAlpha=eaveView.fade;ctx.drawImage(eaveView,P.x-eave/2,P.y-eave/2,eave,eave);
     }
     if(perspective)for(const p of h.passages||[]){
       if(p.kind==='gap' || (cam.x-p.x)*p.nx+(cam.y+residenceTilt-p.y)*p.ny<=0)continue;
       ctx.globalAlpha=h.a;paintOpenLeaf(ctx,{passage:p});
       // Restore the foreground actor only on the approach side of the door.
       if(underEave && distanceToThreshold(p,P)>0 && Math.abs(alongThreshold(p,P))<p.width/2+36){
-        ctx.globalAlpha=1;ctx.drawImage(eaveView,P.x-36,P.y-36,72,72);
+        ctx.globalAlpha=eaveView.fade;ctx.drawImage(eaveView,P.x-eave/2,P.y-eave/2,eave,eave);
       }
     }
     ctx.globalAlpha = 1;
@@ -8190,15 +8199,14 @@ function clipRoofsFromLight(g,x,y,w,h,inView){
     const lift=perspective && ART?roofLift(house):0,[u,v]=roofPoint(left-3,top-3,lift);
     if(house.residenceWalls && lift){
       const [rx,ry]=residencePoint(left,top,lift);
-      const topEdge=residenceEaveY(house,ry,residenceYardReveal(house,rx,ry,width*(1+lift)));
-      g.beginPath();g.rect(x-4,y-4,w+8,h+8);g.rect(rx,topEdge,width*(1+lift),ry+height*(1+lift)-topEdge);g.clip('evenodd');continue;
+      g.beginPath();g.rect(x-4,y-4,w+8,h+8);g.rect(rx,ry,width*(1+lift),height*(1+lift));g.clip('evenodd');continue;
     }
     const roofY=v;
     g.beginPath();g.rect(x-4,y-4,w+8,h+8);g.rect(u,roofY,(width+6)*(1+lift),(height+6)*(1+lift));g.clip('evenodd');
   }
 }
 function drawRaisedHouse(h, i) {
-  if(h.residenceWalls){drawResidence(h,i);return;}
+  if(h.residenceWalls){drawResidenceShell(h,i);return;}
   const x = h.x * T, y = h.y * T, w = h.w * T, d = h.h * T;
   const k=roofLift(h), corners = [[x, y], [x + w, y], [x + w, y + d], [x, y + d]];
   const ends = [[0, 1], [1, 2], [3, 2], [0, 3]], vis = [cam.y<y, cam.x>x + w, cam.y > y + d, cam.x < x];
@@ -14714,9 +14722,12 @@ function singleStoreyWall(h,r,side){
 }
 // Local x is distance along the facade; positive y goes into the building.
 // The same baked section is used on the chart and on the cutaway wall in play.
-function roomWallSections(g,r){
+function roomWindowBays(r){
   const house=HOUSES.find(h=>r.block?h.flat?.block===r.block:h.x===r.x && h.y===r.y);
-  const bays=house?.windowBays?.[r.n||1];
+  return house?.windowBays?.[r.n||1];
+}
+function roomWallSections(g,r){
+  const bays=roomWindowBays(r);
   const material=roomWallMaterial(r),wood=material==='timber',w=r.w*T,h=r.h*T;
   for(let side=0;side<4;side++){
     const vertical=side%2,span=vertical?h:w,rand=mulberry32(r.x*193+r.y*71+side);
@@ -14762,22 +14773,24 @@ function roomWallSections(g,r){
       if(wood)g.drawImage(lookoutBoard(Math.floor(rand()*24),false),u,1,5,T-2);
       else{g.fillStyle='#b8af9252';g.fillRect(u,1,4,T-2);}
     }
+    // Seen from above, the cut passes through the opening: drip, two sashes
+    // edge-on near the street side, splayed reveals and the inner sill board.
     for(const win of bays?.[side]||[]){
-      const left=win.u-win.width/2,width=win.width;
-      const inner=wood?2.5:4;
-      const sill=wood?22:24;
-      g.fillStyle=wood?'#5c5042':'#696962';g.fillRect(left,5,width,sill-3);
-      winterSash(g,win.u,7,width-2,10,win.take,win.mirror);
-      artFill(g,wood?'floor_wood':'wall_concrete',left+inner,17,width-2*inner,sill-16);
-      const recess=g.createLinearGradient(0,16,0,sill);
-      recess.addColorStop(0,'#2b282562');recess.addColorStop(1,'#c4b39736');
-      g.fillStyle=recess;g.fillRect(left+inner,17,width-2*inner,sill-16);
+      const left=win.u-win.width/2,width=win.width,splay=wood?2:3.5;
+      // The opening interrupts the masonry: a shaded reveal through the wall.
+      g.fillStyle='#1c1b1847';g.fillRect(left,0,width,T);
+      g.fillStyle='#868a8699';g.fillRect(left-1,0,width+2,1.6);
+      for(const v of [6.5,10.5]){
+        beam(g,left,v,left+width,v,1.3,wood?'#7f705b99':'#97948a99');
+        beam(g,left+.8,v,left+width-.8,v,.5,'#aac2c988');
+      }
       for(const sign of [-1,1]){
         const edge=win.u+sign*width/2;
-        g.fillStyle=sign<0?'#aaa18c61':'#28292472';g.beginPath();g.moveTo(edge,6);
-        g.lineTo(edge-sign*inner,16);g.lineTo(edge-sign*inner,sill);g.lineTo(edge,sill+1);g.fill();
+        g.fillStyle=sign<0?'#a39a8540':'#24242050';g.beginPath();g.moveTo(edge,12);
+        g.lineTo(edge,T);g.lineTo(edge+sign*splay,T);g.closePath();g.fill();
       }
-      beam(g,left-1,sill+1,win.u+width/2+1,sill+1,1.15,wood?'#9d8769':'#aeaa9b');
+      g.fillStyle=wood?'#6f6250b0':'#9c978ac0';g.fillRect(left-1.5,13,width+3,6);
+      beam(g,left-1.5,19.4,left+width+1.5,19.4,.9,'#2d2b2670');
     }
     g.restore();
   }
@@ -17761,60 +17774,8 @@ function drawResidenceFace(h,side){
   }
   ctx.restore();
 }
-// Show the actual yard across the full width of a building when its projected
-// roof would otherwise cover an outdoor actor approaching the north wall.
-function residenceYardReveal(h,rx,ry,width){
-  const wall=h.y*T;
-  if(!P || ry>=wall)return 0;
-  const gap=Math.max(ry-P.y,rx-P.x,P.x-rx-width);
-  const approach=h.northEntry?groundEase((200-gap)/88):clamp((60-gap)/36,0,1);
-  // Round a corner without snapping the eave back over the yard. At a north
-  // door, maintain the full opening while the actor is crossing the jamb.
-  const clearance=h.northEntry?18:0;
-  return approach*(1-groundEase((P.y-wall-clearance)/28));
-}
-function northWallDepth(h){
-  return winterDoorHeight(h.northEntry)*winterTilt+5;
-}
-// The reveal hinges into the footprint at the sill. Its jambs and door feet
-// keep their world coordinates while the eave uncovers the whole adjoining wall.
-function paintNorthWall(g,h){
-  const x=h.x*T,y=h.y*T,w=h.w*T,depth=northWallDepth(h);
-  g.save();
-  const wall=new Path2D();wall.rect(x,y,w,depth+.5);
-  for(const p of h.passages){
-    if(p.ny!==-1)continue;
-    const gap=winterDoorAperture(p);
-    if(gap<=0)continue;
-    const center=p.kind==='swing' && p.sides.length===1?p.x-(p.width-gap)/2:p.x;
-    wall.rect(center-gap/2,y,gap,depth+.5);
-  }
-  g.clip(wall,'evenodd');
-  g.translate(x,y+depth);g.scale(1,-1);
-  g.drawImage(h.residenceWalls[0],0,0,w,depth);
-  g.restore();
-  g.save();g.beginPath();g.rect(x,y,w,depth+.5);g.clip();
-  for(const p of h.passages)if(p.ny===-1 && p.leaf)paintOpenLeaf(g,p.leaf);
-  g.restore();
-}
-function residenceEaveY(h,ry,reveal){
-  return lerp(ry,h.y*T+(h.northEntry?northWallDepth(h):0),reveal);
-}
-function drawResidence(h,i){
-  const k=roofLift(h),w=h.w*T*(1+k),d=h.h*T*(1+k);
-  const [rx,ry]=residencePoint(h.x*T,h.y*T,k),wall=h.y*T;
-  const reveal=residenceYardReveal(h,rx,ry,w);
-  if(!reveal){drawResidenceShell(h,i);return;}
-  // Include the footprint and both projected side faces in the clipping bounds.
-  const left=Math.min(rx,h.x*T)-48,right=Math.max(rx+w,(h.x+h.w)*T)+48;
-  const edge=residenceEaveY(h,ry,reveal);
-  // Move a single opaque eave instead of fading two superimposed roof positions.
-  if(h.northEntry && edge>wall){ctx.save();paintNorthWall(ctx,h);ctx.restore();}
-  ctx.save();ctx.beginPath();ctx.rect(left,edge,right-left,d+96);ctx.clip();
-  drawResidenceShell(h,i);
-  const rim=ROOFS[i];
-  ctx.drawImage(rim,0,0,rim.width,3,rx,edge,w,3*(1+k));ctx.restore();
-}
+// The roof keeps its full eave. An actor behind the building shows through it
+// in a soft window (captureEave in g4.js); nothing is cut from the roof.
 function drawResidenceShell(h,i){
   const x=h.x*T,y=h.y*T,w=h.w*T,d=h.h*T,k=roofLift(h);
   if(cam.y+residenceTilt<y)drawResidenceFace(h,0);
@@ -18486,6 +18447,49 @@ function cutawayWalls(r,plan){
   }
   return walls;
 }
+// The visible face of a perimeter wall shows its windows as they look from
+// that side: from the room a reveal, the inner sill and a radiator; from the
+// street the frame with its tin drip. Local x runs along the edge, y downward
+// from the coping.
+function paintFaceWindows(g,o,ax,ay,bx,by,length,height){
+  const r=o.room,rx=r.x*T,ry=r.y*T,right=(r.x+r.w)*T,bottom=(r.y+r.h)*T;
+  let side=-1,inside=false;
+  if(ay===by){
+    if(o.y===ry){side=0;inside=ay===ry+T;}
+    else if(o.y+o.h===bottom){side=2;inside=ay===bottom-T;}
+  }else if(ax===bx){
+    if(o.x===rx){side=3;inside=ax===rx+T;}
+    else if(o.x+o.w===right){side=1;inside=ax===right-T;}
+  }
+  const bays=side<0?null:roomWindowBays(r)?.[side];
+  if(!bays?.length)return;
+  const wood=o.material==='timber',ex=(bx-ax)/length,ey=(by-ay)/length;
+  const top=height*.17,tall=height*.42;
+  for(const win of bays){
+    const px=side%2?ax:rx+win.u,py=side%2?ry+win.u:ay;
+    const s=(px-ax)*ex+(py-ay)*ey,w=win.width-2;
+    if(s<w/2-1 || s>length-w/2+1)continue;
+    if(inside){
+      // Plastered reveal around the sash, lit from the glass.
+      g.fillStyle=wood?'#6d5f4e':'#8f8b80';g.fillRect(s-w/2-2.2,top-2,w+4.4,tall+3);
+      winterSash(g,s,top,w,tall,win.take,!win.mirror);
+      g.fillStyle='#dfe8ea2a';g.fillRect(s-w/2,top,w,tall);
+      g.fillStyle=wood?'#a48d6c':'#c8c2b2';g.fillRect(s-w/2-3,top+tall+.6,w+6,2.2);
+      beam(g,s-w/2-3,top+tall+3,s+w/2+3,top+tall+3,1,'#2b29245e');
+      if(!wood){
+        const rw=w*.72,ry0=top+tall+4.6,rh=Math.min(6.5,height-ry0-2);
+        g.fillStyle='#5f625f';g.fillRect(s-rw/2,ry0,rw,rh);
+        for(let u=s-rw/2+1.2;u<s+rw/2-.6;u+=1.9)beam(g,u,ry0+.5,u,ry0+rh-.5,.7,'#3d403e');
+        beam(g,s-rw/2,ry0+.3,s+rw/2,ry0+.3,.6,'#8a8d88');
+      }
+    }else{
+      g.fillStyle=wood?'#3f362c':'#45463f';g.fillRect(s-w/2-1.6,top-1.6,w+3.2,tall+2.6);
+      winterSash(g,s,top,w,tall,win.take,win.mirror);
+      g.fillStyle='#8e928e';g.fillRect(s-w/2-2.2,top+tall+1,w+4.4,1.6);
+      beam(g,s-w/2-2,top+tall+3,s+w/2+2,top+tall+3,.9,'#2e2c2770');
+    }
+  }
+}
 function paintCutWall(g,p,mapView){
   const o=p.wall||p.item;
   const {x,y,w,h}=o;
@@ -18514,6 +18518,7 @@ function paintCutWall(g,p,mapView){
     shade.addColorStop(0,'#443c3030');shade.addColorStop(.78,'#302e2a49');shade.addColorStop(1,'#211e1be0');
     g.fillStyle=shade;g.fillRect(-2,0,length+5,height);
     if(o.material==='timber')for(let v=7;v<height;v+=8)beam(g,0,v,length,v,1.15,'#362e26a8');
+    if(o.room)paintFaceWindows(g,o,ax,ay,bx,by,length,height);
     g.restore();
   }
   const [[lx,ly],[rx],[,by]]=elevated;
