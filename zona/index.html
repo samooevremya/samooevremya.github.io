@@ -7266,7 +7266,7 @@ function paintMotionHuman(target,e,opacity){
   const reload=w?motionReload(e,w.id):0;
   const breath=Math.sin(G7.vt*1.85+(e.seed||0))*.21*(1-(g.drive||0));
   const twoHands=w?.grip==='two';
-  const torsoTurn=.35*corner+.28*(pull?.look||0)+(shared?.twist||0)+(pause?.twist||0)+(shore?.twist||0)+(balance?.turn||0)+(brush?brush.side*brush.lift*(.22-.42*brush.sweep):0)+(door?.weight||0)*(door?.hand||1)*.21+wrist*.16+(w?.torso||0)+((twoHands ? .25 : 0)-swing*(twoHands ? .025 : .042+.045*(g.run||0))*(g.forward??1));
+  const torsoTurn=.35*corner+.28*(pull?.look||0)+(shared?.twist||0)+(pause?.twist||0)+(shore?.twist||0)+(balance?.turn||0)+(brush?brush.side*brush.lift*(.22-.42*brush.sweep):0)+(door?.weight||0)*(door?.hand||1)*.21+wrist*.16+(w?.torso||0)+((twoHands ? .25 : 0)-swing*(twoHands ? .025 : .068+.04*(g.run||0))*(g.forward??1));
   const coldIdle=!action && !pause && e===P && !winterColdActionBusy();
   const tuck=Math.max(shared?.tuck||0,shore?.tuck||0,coldIdle?(g.coldTuck||0):0);
   const free=coldIdle && !w && S.weapon==='hands';
