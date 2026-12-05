@@ -1578,6 +1578,24 @@ body.berezki .inei-brush::before,body.berezki .inei-brush::after{content:'';posi
 body.berezki .inei-brush::before{background-size:320% 142%;background-position:left 88%;clip-path:polygon(0 8%,38% 13%,63% 20%,69% 21%,72% 70%,65% 82%,37% 94%,0 100%)}
 body.berezki .inei-brush::after{clip-path:polygon(65.6% 20%,70% 12%,82% 0,100% 0,100% 100%,70% 90%,65% 81%,67% 67%,67% 42%)}
 
+#field-actions{display:contents}
+body.berezki .hud.zh #field-actions.choosing-fire{
+  position:absolute;display:flex;align-items:center;justify-content:center;gap:6px;
+  left:50%;bottom:calc(10px + var(--sab));transform:translateX(-50%);width:max-content;
+  max-width:min(70vw,calc(100vw - 245px));pointer-events:none
+}
+body.berezki .hud.zh #field-actions.choosing-fire button{
+  position:static;transform:none;min-height:var(--key);pointer-events:auto;
+  max-width:100%;margin:0;white-space:normal;line-height:1.15
+}
+body.berezki #cancel-fire-site{
+  padding:0 12px;border:1px solid var(--edge);border-radius:11px;
+  background:var(--glass);color:var(--ink);font:600 14px var(--print);cursor:pointer
+}
+@media(max-width:600px) and (orientation:portrait){
+  body.berezki .hud.zh #field-actions.choosing-fire{bottom:calc(196px + var(--sab));max-width:90vw}
+}
+
 /* The winter field kit. The surface and Viktor's portrait come from the approved sheet. */
 #ov.winter-kit {
   --kit-title: clamp(19px, 2.25vw, 25px);
@@ -2001,7 +2019,10 @@ addEventListener('unhandledrejection',function(e){var r=e.reason;show('Ошиб�
   <button type="button" class="wpn zh-w rust" id="wpnbox" aria-label="Сменить оружие" title="Нажать — сменить оружие. Удержать — освободить руки."><span id="wico"></span><div class="zh-wi"><div class="wn" id="wn">Нож</div><div class="am" id="am">∞</div><div class="cnd"><span id="wcn">Состояние: 100%</span><div class="cb"><i id="wcb"></i></div></div></div></button>
   <button type="button" id="det" aria-label="Фонарь" aria-pressed="true" title="Фонарь (L)"><svg aria-hidden="true" viewBox="0 0 28 28"><g transform="rotate(42 14 14)"><path fill="currentColor" d="M9 5h10v5l-2.5 3.5V23a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-9.5L9 10z"/><path d="M9.5 8h9M13.5 16v5" fill="none" stroke="#39382e" stroke-width="1.4"/><path class="beam" d="M10 2 9 0m5 2V0m4 2 1-2" stroke="currentColor" stroke-linecap="round" stroke-width="1.6"/></g></svg></button>
   <div id="field-feedback" role="status"></div>
-  <button type="button" class="prompt zh-p rust" id="prompt"></button>
+  <div id="field-actions">
+    <button type="button" class="prompt zh-p rust" id="prompt"></button>
+    <button type="button" id="cancel-fire-site" hidden>Отмена</button>
+  </div>
   <div class="keys">E действие · Shift бег · C присесть · V прыжок · L фонарик · R перезарядка · F удерживать — Иней · Q аптечка · B бинт · I рюкзак · M Пейджер</div>
 </div>
 <div class="touch zt">
@@ -3283,6 +3304,7 @@ function take(id, n) {
   S.inv[id] = Math.max(0, cnt(id) - (n || 1)); if (!S.inv[id]) delete S.inv[id];
   while (beltCount(id) > cnt(id)) S.belt.splice(S.belt.indexOf(id), 1);
   if (!has(id)) {
+    if(BEREZKI && id==='wood')cancelFireSite();
     if (S.weapon === id) setWeapon(defaultWeapon());
     const slot=kitSlot(id);
     if (slot && S.flags.kit?.[slot] === id) delete S.flags.kit[slot];
@@ -5059,7 +5081,7 @@ function gunSpread(W,condition,bloom=0,movementPenalty=0,crouched=false){
   return Math.max(0,W.spread+(100-condition)*.0008+bloom+movementPenalty-(crouched?.015:0))*rules().spread;
 }
 function playerFire() {
-  if(BEREZKI && (groundAction || layingFire?.kind))return;
+  if(BEREZKI && (groundAction || layingFire?.kind || pickingFirewood()))return;
   if(BEREZKI && draggedBody)return;
   const W = WP[S.weapon];
   if (!W || P.cool > 0 || P.reload > 0) return;
@@ -5453,7 +5475,7 @@ function assistedTarget(dir,W,cone) {
 }
 function focusGun(){
   const w=WP[S.weapon];
-  return BEREZKI && IN.touch && firePrefs.mode==='focus' && w && !w.melee;
+  return BEREZKI && !pickingFirewood() && IN.touch && firePrefs.mode==='focus' && w && !w.melee;
 }
 function focusCandidate(e,dir,W,cone){
   if(!e?.alive || e===P || Math.abs((e.x-cam.x)*Z)>=VW/2 || Math.abs((e.y-cam.y)*Z)>=VH/2)return false;
@@ -5508,7 +5530,8 @@ function updateFocusAim(dt,mx,my,W){
   }
 }
 function updatePlayerAim(dt,mx,my) {
-  const W=WP[S.weapon], stick=IN.aimStick;
+  // In placement mode the right stick turns the logs freely, even with a gun equipped.
+  const W=BEREZKI && pickingFirewood()?null:WP[S.weapon], stick=IN.aimStick;
   if(focusGun()){updateFocusAim(dt,mx,my,W);return;}
   let tap=IN.tapShot;
   if (tap && (!W || tap.weapon!==S.weapon || (tap.ttl-=dt)<=0 || !targetInSight(tap.enemy,W))) tap=IN.tapShot=null;
@@ -9380,7 +9403,7 @@ function updateCampFires(){
   if(fireCheckState===S && S.min>=fireCheckAt && S.min-fireCheckAt<1)return;
   fireCheckState=S;fireCheckAt=S.min;
   for(const f of WORLD_FIRES){
-    if(f.alwaysLit)continue;
+    if(f.alwaysLit || BEREZKI && floorFire(f))continue;
     if(fireRain()){
       (S.flags.coldHearths ||= {})[fireKey(f)]=S.min;
     }else if(!fireLit(f) && !S.blow?.stage && S.min-S.flags.coldHearths[fireKey(f)]>=15){
@@ -10187,7 +10210,7 @@ function drawInv2() {
     }));
     if (it.armor && S.armor !== id) row.appendChild(btn('go', 'Надеть', () => { if(weight()>carryLimit(id)) panel.hint='Сначала снизь вес до '+carryLimit(id)+' кг.'; else S.armor=id; refresh(); }));
     if(BEREZKI&&id==='relayRadio')row.appendChild(btn('go','Разместить передатчик',chooseRelaySite));
-    if(BEREZKI&&id==='wood')row.appendChild(btn('go','Уложить дрова',chooseFireSite));
+    if(BEREZKI&&id==='wood')row.appendChild(btn('go',pickingFirewood()?'Отменить укладку':'Уложить дрова',chooseFireSite));
     if (id==='energy' || it.heal !== undefined || it.rad !== undefined || FOOD[id]) row.appendChild(btn('go', ['energy','coffee','tea'].includes(id) ? 'Выпить' : FOOD[id] ? 'Съесть' : 'Применить', () => {
       if (BEREZKI) winterUseFromPack(id); else useItem(id);
       refresh();
@@ -13735,6 +13758,11 @@ function paintMotionHuman(target,e,opacity){
     if(hearth){
       foot[0]+=sign*1.8*hearth.bend;foot[1]+=(sign<0?-4:3)*hearth.bend;
       foot[2]+=(sign<0?1.15:.15)*hearth.bend;
+      if(hearth.kind==='stamp' && sign>0){
+        foot[0]=lerp(foot[0],1+8*hearth.sweep,hearth.step);
+        foot[1]=lerp(foot[1],hearth.front-1,hearth.step);
+        foot[2]+=1.7*Math.sin(Math.PI*hearth.step);
+      }
     }
     if(search){
       const k=search.bend;
@@ -18167,6 +18195,11 @@ function hud(dt) {
   const feedback = local ? local.t : '';
   if (H.feedback.textContent !== feedback) H.feedback.textContent = feedback;
   if (local) H.feedback.style.opacity = clamp(local.life / 1.2, 0, 1);
+  if(BEREZKI){
+    const picking=pickingFirewood() && !panel && P.alive && !title.open;
+    $('cancel-fire-site').hidden=!picking;
+    $('field-actions').classList.toggle('choosing-fire',picking);
+  }
   const n = G.near;
   H.prompt.textContent = ''; H.prompt.classList.toggle('kill', !!(n && n.k === 'kill'));
   if (n && P.alive && !panel) { const ic = el('span', 'pi ' + n.k); H.prompt.appendChild(ic); if (!IN.touch) H.prompt.appendChild(el('kbd', '', 'E')); H.prompt.appendChild(document.createTextNode(n.label.replace(/^Поговорить: /, 'Говорить: ') + '.')); }
@@ -18233,6 +18266,7 @@ addEventListener('keydown', e => {
   const k = e.code;
   if (['Space', 'Tab', 'ArrowUp', 'ArrowDown'].indexOf(k) >= 0 && !panel) e.preventDefault();
   if (title.open) return;
+  if(k==='Escape' && BEREZKI && !panel && pickingFirewood()){cancelFireSite();return;}
   if (k === 'Escape') { if (panel?.pausePage==='settings') leavePauseSettings(); else if (panel) closePanel(); else { openPanel('menu', 'Меню'); refresh(); } return; }
   if(panel?.kind==='fieldAdmin')return;
   if(panel?.requiredIntro)return;
@@ -18314,7 +18348,7 @@ cv.addEventListener('pointerdown', e => {
   const custom = !!JOY.dataset.layout;
   const onStick = custom ? Math.hypot(e.clientX-jr.x-jr.width/2,e.clientY-jr.y-jr.height/2) <= jr.width/2+6 : e.clientX<VW*.5;
   const insideJoy=Math.hypot(e.clientX-jr.x-jr.width/2,e.clientY-jr.y-jr.height/2)<=jr.width/2+6;
-  if (firePrefs.mode==='tap' && !insideJoy && !IN.tapFinger) {
+  if (firePrefs.mode==='tap' && !(BEREZKI && pickingFirewood()) && !insideJoy && !IN.tapFinger) {
     const enemy=enemyUnderFinger(e.clientX,e.clientY);
     if (enemy) {
       IN.tapFinger={id:e.pointerId,x:e.clientX,y:e.clientY,enemy,weapon:S.weapon};
@@ -18436,6 +18470,7 @@ function usePrompt(e){
   if(!panel && P.alive && !title.open)interact();
 }
 // Open these panels on completed taps so the release cannot act on the new overlay.
+$('cancel-fire-site').addEventListener('click',e=>{e.stopPropagation();if(BEREZKI && !panel)cancelFireSite();});
 $('prompt').addEventListener('pointerdown',e=>{
   if(e.button===0 && !(BEREZKI && ['fieldFire','groundPile','searchFind'].includes(G.near?.k)))usePrompt(e);
 });
@@ -19877,6 +19912,7 @@ function tickFreshSnow(dt){
 function tickFireThaws(dt,snowRate){
   const patches=S.flags.fireThaws||={};
   for(const fire of S.flags.campfires||[]){
+    if(winterFloor(fire.x,fire.y))continue;
     if(fireLit(fire)){
       const key=fireKey(fire);
       const p=patches[key]||={x:fire.x,y:fire.y,melt:0};
@@ -20588,41 +20624,63 @@ function restoreFieldFires(){
   clearColdFires();
   for(const f of S.flags.campfires||[])WORLD_FIRES.push(f);
 }
+const firePlaceReach=22;
+function pickingFirewood(){return !!layingFire?.placing && !layingFire.radio;}
+function cancelFireSite(){
+  if(!pickingFirewood())return;
+  if(groundAction?.layWood && !groundAction.touched)groundAction=null;
+  layingFire=null;G.near=null;releaseFireStick();IN.fire=false;
+}
 function fireSpot(){
-  return {x:P.x+Math.cos(P.ang)*35,y:P.y+Math.sin(P.ang)*35};
+  return {x:P.x+Math.cos(P.ang)*firePlaceReach,y:P.y+Math.sin(P.ang)*firePlaceReach};
 }
 function fireSiteProblem(p){
-  if(!cnt('wood'))return 'Нужна стопка сухих дров.';
-  if(winterFloor(p.x,p.y)||stationUnderpass(P)||S.flags.stationDeck||S.flags.onLookout)return 'Нужно открытое место на земле.';
-  if(forestDepth(p.x,p.y)>.35)return 'Здесь слишком глубокий снег.';
-  if(swampAt(p.x,p.y)||basinRadius(p.x/T,p.y/T,lakeShape)<1)return 'На льду и в болотной жиже костёр не развести.';
-  if(!clearFooting(p.x,p.y,16)||!los(P.x,P.y,p.x,p.y)||WORLD_FIRES.some(f=>dE(f,p)<43)||ents.some(e=>e!==P&&e.alive&&dE(e,p)<22))return 'Площадка занята.';
+  if(!cnt('wood'))return 'Нужны дрова';
+  const room=winterFloor(p.x,p.y);
+  if(winterRoomWarm(room))return 'Помещение отапливается';
+  if(S.flags.stationDeck || S.flags.onLookout || stationUnderpass(P) || stationUnderpass(p))return 'Нужна ровная площадка';
+  if(room?.flights?.length){
+    const y=(room.y+room.stairY)*T;
+    if(p.y>y-12 && p.y<y+flatStairRun+12 && room.flights.some(f=>Math.abs(p.x-f.x)<.71*T+12))return 'На ступенях костёр не развести';
+  }
+  if(nearbyPassage(p,15))return 'Оставь проход свободным';
+  if(!room){
+    if(forestDepth(p.x,p.y)>.35)return 'Слишком глубокий снег';
+    if(swampAt(p.x,p.y)||basinRadius(p.x/T,p.y/T,lakeShape)<1)return 'На льду и в жиже костёр не развести';
+  }
+  if(!clearFooting(p.x,p.y,16)||!fireFloorReach(p)||WORLD_FIRES.some(f=>dE(f,p)<43)||ents.some(e=>e!==P&&e.alive&&dE(e,p)<22))return 'Площадка занята';
   return '';
 }
 function chooseFireSite(){
-  if(layingFire?.placing){layingFire=null;closePanel();msg('Выбор места отменён.');return;}
-  closePanel();layingFire={placing:true};msg('Повернись к ровному месту и подтверди действие.');
+  if(pickingFirewood()){cancelFireSite();closePanel();return;}
+  if(!has('wood') || groundAction || layingFire?.kind)return;
+  closePanel();releaseFireStick();IN.fire=false;layingFire={placing:true};
 }
 const hearthTiming={
-  strike:{contact:3,end:3.52}, fuel:{contact:1.26,end:1.72}, snow:{contact:1.52,end:2.05}
+  strike:{contact:3,end:3.52}, fuel:{contact:1.26,end:1.72}, snow:{contact:1.52,end:2.05}, stamp:{contact:1.62,end:2.12}
 };
 function hasPostReserve(f){return f===FIRE && S.flags.flatStory?.stage==='fire' && S.flags.flatStory.postReserve;}
 function strikeFire(f){startHearthAction(f,'strike');}
 function startHearthAction(f,kind){
   if(groundAction || (layingFire && !layingFire.done) || !P.alive || P.jumpT>0 || draggedBody)return;
   if(!canReachFire(f) || !(S.flags.campfires?.includes(f) || (f===FIRE && S.flags.flatStory?.stage==='fire')))return;
+  if(f.field && (kind==='fuel' || kind==='strike') && winterRoomWarm(winterFloor(f.x,f.y))){msg('Помещение отапливается.','bad');return;}
   if(kind==='strike' && !cnt('matches') && !hasPostReserve(f)){msg('Спички закончились.','bad');return;}
   if(kind==='fuel' && !cnt('wood')){msg('Нужна стопка сухих дров.','bad');return;}
   layingFire={f,kind,x:P.x,y:P.y,angle:P.ang,t:0,struck:false,done:false};
 }
 function tickFieldFire(dt){
   clearColdFires();
+  if(pickingFirewood() && (!has('wood') || !P.alive))cancelFireSite();
   const a=layingFire;
   if(!a?.kind)return;
   if(!P.alive || P.jumpT>0 || Math.hypot(IN.moveX,IN.moveY)>.08 || dE(P,a)>2 ||
       !(S.flags.campfires?.includes(a.f) || (a.f===FIRE && S.flags.flatStory?.stage==='fire')) || !canReachFire(a.f)){
     if(!a.done && a.kind==='strike' && P.alive)msg('Розжиг прерван.');
     layingFire=null;return;
+  }
+  if(!a.done && a.f.field && (a.kind==='strike' || a.kind==='fuel') && winterRoomWarm(winterFloor(a.f.x,a.f.y))){
+    layingFire=null;msg('Помещение отапливается.','bad');return;
   }
   a.t+=dt;
   const f=a.f,d=dE(P,f);
@@ -20659,8 +20717,8 @@ function tickFieldFire(dt){
     }else{
       if(!(f.embers>S.min)){layingFire=null;return;}
       f.flame=f.embers=0;f.unburnt=false;f.extinguishedAt=S.min;
-      play('fireSnow',f.x,f.y);
-      hearthEffects.set(f,{kind:'steam',at:environmentTime});
+      play(a.kind==='stamp'?'fireWood':'fireSnow',f.x,f.y);
+      hearthEffects.set(f,{kind:a.kind==='stamp'?'ash':'steam',at:environmentTime});
     }
     save(true);
   }
@@ -20680,15 +20738,20 @@ function fireChoices(cand){
     cand(dE(P,f)-15,{k:'fieldFire',f,label:f.unburnt?'Дрова · действия':'Костёр · действия'});
   }
 }
+function fireFloorReach(p){
+  if(winterFloor(P.x,P.y)!==winterFloor(p.x,p.y) || !los(P.x,P.y,p.x,p.y))return false;
+  const d=dE(P,p);
+  return d<1 || npcBarrier(P,(p.x-P.x)/d,(p.y-P.y)/d,d,p)>=d;
+}
 function canReachFire(f){
-  return dE(P,f)<=58 && los(P.x,P.y,f.x,f.y) && !stationUnderpass(P) && !S.flags.stationDeck && !S.flags.onLookout;
+  return dE(P,f)<=58 && (f.field?fireFloorReach(f):los(P.x,P.y,f.x,f.y)) && !stationUnderpass(P) && !S.flags.stationDeck && !S.flags.onLookout;
 }
 function openFireActions(f){
   openPanel('fieldFire',f.unburnt?'Стопка дров':'Костёр');
   panel.fire=f;refresh();
 }
 function drawFireActions(){
-  const f=panel.fire;
+  const f=panel.fire,warm=winterRoomWarm(winterFloor(f.x,f.y));
   function action(label,fn,disabled=false){
     pbody.appendChild(btn('chip',label,()=>{
       if(!canReachFire(f)||!S.flags.campfires.includes(f)){closePanel();return;}
@@ -20696,10 +20759,11 @@ function drawFireActions(){
     },disabled));
   }
   if(f.embers>S.min){
-    action('Подбросить дрова',()=>startHearthAction(f,'fuel'),!cnt('wood'));
-    action('Засыпать снегом',()=>startHearthAction(f,'snow'));
+    action(warm?'Помещение отапливается':'Подбросить дрова',()=>startHearthAction(f,'fuel'),warm || !cnt('wood'));
+    if(winterFloor(f.x,f.y))action('Затоптать угли',()=>startHearthAction(f,'stamp'));
+    else action('Засыпать снегом',()=>startHearthAction(f,'snow'));
   }else if(f.unburnt){
-    action(cnt('matches')?'Разжечь · 1 спичка':'Разжечь · нет спичек',()=>strikeFire(f),!cnt('matches'));
+    action(warm?'Помещение отапливается':cnt('matches')?'Разжечь · 1 спичка':'Разжечь · нет спичек',()=>strikeFire(f),warm || !cnt('matches'));
     action('Забрать дрова',()=>beginGroundAction('wood',f,false,()=>{
       if(!f.unburnt || !S.flags.campfires.includes(f) || !canReachFire(f))return false;
       const error=receiveError('wood',1);
@@ -20708,21 +20772,22 @@ function drawFireActions(){
       S.flags.campfires.splice(S.flags.campfires.indexOf(f),1);
       WORLD_FIRES.splice(WORLD_FIRES.indexOf(f),1);save(true);return true;
     },26));
-  }else action('Уложить дрова',()=>beginFireBed(f,()=>{
-    if(!cnt('wood') || !S.flags.campfires.includes(f) || !canReachFire(f))return false;
+  }else action(warm?'Помещение отапливается':'Уложить дрова',()=>beginFireBed(f,()=>{
+    if(winterRoomWarm(winterFloor(f.x,f.y)) || !cnt('wood') || !S.flags.campfires.includes(f) || !canReachFire(f))return false;
     take('wood',1);f.unburnt=true;play('fireWood',f.x,f.y);save(true);return true;
-  }),!cnt('wood'));
+  }),warm || !cnt('wood'));
 }
 function fireAction(n){
   if(n.k==='placeRelay'){installRelay();return true;}
   if(n.k==='fireCancel'){if(!layingFire?.done)layingFire=null;return true;}
   if(n.k==='fireSite'){
+    if(!pickingFirewood() || groundAction)return true;
     const p=fireSpot(),err=fireSiteProblem(p);
     if(err){msg(err,'bad');return true;}
     beginFireBed(p,()=>{
       const error=fireSiteProblem(p);
       if(error){msg(error,'bad');return false;}
-      take('wood',1);layingFire=null;play('fireWood',p.x,p.y);const f={...p,field:true,unburnt:true,flame:0,embers:0};
+      layingFire=null;releaseFireStick();IN.fire=false;take('wood',1);play('fireWood',p.x,p.y);const f={...p,field:true,unburnt:true,flame:0,embers:0};
       (S.flags.campfires||=[]).push(f);WORLD_FIRES.push(f);save(true);return true;
     });return true;
   }
@@ -20743,11 +20808,25 @@ function fieldFireOverlay(inView){
   if(groundAction?.layWood && !groundAction.touched)
     drawFireBed(ctx,groundAction.x,groundAction.y,laidPieces(groundAction));
 }
+let blockedWoodPreview;
 function previewFireSite(){
   if(!layingFire?.placing || layingFire.radio || groundAction || !P.alive)return;
   const p=fireSpot();
-  ctx.save();ctx.globalAlpha*=fireSiteProblem(p) ? .44 : .75;
-  drawFireBed(ctx,p.x,p.y);ctx.restore();
+  ctx.save();
+  if(fireSiteProblem(p)){
+    if(!blockedWoodPreview){
+      const size=72,c=winterCanvas(size,size),g=c.getContext('2d');
+      g.translate(size/2,size/2);g.scale(2,2);
+      drawFireBed(g,0,0,3,false);
+      g.globalCompositeOperation='source-atop';g.fillStyle='rgba(247,64,43,.66)';
+      g.fillRect(-18,-18,36,36);blockedWoodPreview=c;
+    }
+    groundShadow(ctx,p.x,p.y+1,13,7,.08,1.5);
+    ctx.drawImage(blockedWoodPreview,p.x-18,p.y-18,36,36);
+  }else{
+    ctx.globalAlpha*=.82;drawFireBed(ctx,p.x,p.y);
+  }
+  ctx.restore();
 }
 
 // Transient pose. The source owns the item until the hands reach it.
@@ -21580,6 +21659,11 @@ function hearthGesture(kind,t,front,struck,done,failed=false){
     const lower=groundEase((t-.65)/.47);
     p.flight=clamp((t-1.06)/.20,0,1);
     p.left=[-5.6-p.flight*1.6,lerp(7.6,front-5,lower)];p.right=[5.6+p.flight*1.6,p.left[1]+.4];
+  }else if(kind==='stamp'){
+    // Brace with the left foot. Sweep apart the charred wood, then press the embers with the sole.
+    const sweep=groundEase((t-.34)/.40),reset=groundEase((t-.77)/.27),press=groundEase((t-1.11)/.42);
+    p.step=(sweep*(1-reset)+press)*(1-rise);p.sweep=sweep*(1-reset);
+    p.left=[-9-2*p.step,5];p.right=[8+2*p.step,6];
   }else{
     // Scoop beside the boot, draw both palms in, then open them over the embers.
     const scoop=groundEase((t-.40)/.40),lift=groundEase((t-.84)/.31);
@@ -21750,11 +21834,21 @@ function fireBedLog(g,length){
   g.drawImage(wood,w*.07,h*.15,w*.34,h*.25,-length/2,-2.5,length,5);
   shoreEllipse(g,length/2-1.1,0,1.25,2.4,'#a08158',-.12);g.restore();
 }
-function drawFireBed(g,x,y,count=3){
+function drawFireBed(g,x,y,count=3,shadow=true){
   for(let i=0;i<count;i++){
     const [u,v,a,length]=fireBedLogs[i];
     g.save();g.translate(x+u,y+v);g.rotate(a);
-    groundShadow(g,0,1,length*.61,3.8,0,1.1);fireBedLog(g,length);g.restore();
+    if(shadow)groundShadow(g,0,1,length*.61,3.8,0,1.1);
+    fireBedLog(g,length);g.restore();
+  }
+}
+function floorFire(f){return f.field && !!winterFloor(f.x,f.y);}
+function drawFloorCoals(g,spread){
+  for(const [u,v,angle,length] of fireBedLogs){
+    const side=v<0?-1:1;
+    g.save();g.translate(u+side*spread*3,v+side*spread*2);g.rotate(angle+side*spread*.22);
+    g.drawImage(district.images.firewood,0,0,district.images.firewood.width*.4,district.images.firewood.height*.35,-length/2,-2.3,length,4.6);
+    beam(g,-length*.48,0,length*.48,-.2,3.8,'#2f2922e8');beam(g,-length*.32,-.7,1,-.6,.65,'#8e8272');g.restore();
   }
 }
 function drawWinterHearth(f){
@@ -21786,7 +21880,10 @@ function drawWinterHearth(f){
   const seed=hash2(f.x,f.y);
   ctx.save();ctx.rotate((seed-.5)*.65);
   if(f.indoor)ctx.drawImage(district.images.stationBrazier,-18,-17,36,34);
-  else ctx.drawImage(winterStoneBed(),-27,-22,54,44);
+  else if(floorFire(f)){
+    const stomp=layingFire?.f===f && layingFire.kind==='stamp'?groundEase((layingFire.t-.34)/.4):0;
+    drawFloorCoals(ctx,hot?stomp:1);
+  }else ctx.drawImage(winterStoneBed(),-27,-22,54,44);
 
   if(hot){
     for(let i=0;i<12;i++){
@@ -21798,7 +21895,7 @@ function drawWinterHearth(f){
   }
   ctx.restore();
   if(f===FIRE && f.unburnt)drawFireBed(ctx,0,0);
-  if(!lit && !hot && f.extinguishedAt!=null){
+  if(!lit && !hot && f.extinguishedAt!=null && !floorFire(f)){
     interiorDrift(ctx,0,0,15,8,-.14,1);interiorDrift(ctx,-4,2,8,5,.4,4);
   }
   if(lit && fx?.kind==='fuel' && age<2.5){
@@ -21812,7 +21909,7 @@ function drawWinterHearth(f){
     const flameScale=.16+.84*growth+flare;
     ctx.scale(flameScale,flameScale);
     const frame=Math.floor(environmentTime*20+seed*48)%48, cell=80;
-    const [wx,wy]=f.indoor?[0,0]:hearthWind();
+    const [wx,wy]=(f.indoor || floorFire(f))?[0,0]:hearthWind();
     ctx.transform(1,0,-wx*.28,1-wy*.13,0,0);
     ctx.drawImage(district.images.hearthFlame,frame%8*cell,Math.floor(frame/8)*cell,cell,cell,-12,-18,24,23);
   }
@@ -21822,8 +21919,16 @@ function drawWinterHearth(f){
 function drawWinterPlume(f){
   const lit=fireLit(f);
   const effect=hearthEffects.get(f),age=effect?environmentTime-effect.at:Infinity;
+  if(!lit && effect?.kind==='ash' && age>=0 && age<.6){
+    const t=age/.6;ctx.save();ctx.globalAlpha=.42*(1-t);
+    for(let i=0;i<6;i++){
+      const dx=(hash2(i,28)-.5)*(5+13*t),dy=(hash2(i,31)-.5)*(3+6*t);
+      shoreEllipse(ctx,f.x+dx,f.y+dy-2*Math.sin(Math.PI*t),1.2,.65,'#645a4b',dx);
+    }
+    ctx.restore();
+  }
   if(!lit && effect?.kind==='steam' && age>=0 && age<1.45){
-    const [wx,wy]=f.indoor?[0,0]:hearthWind();
+    const [wx,wy]=(f.indoor || floorFire(f))?[0,0]:hearthWind();
     ctx.save();
     for(let i=0;i<4;i++){
       const t=clamp((age-i*.09)/1.15,0,1),size=7+20*t;
@@ -21834,7 +21939,7 @@ function drawWinterPlume(f){
   }
   const heat=lit?hearthGrowth(f):clamp(((f.embers||0)-S.min)/30,0,1)*.42;
   if(!heat || f.unburnt)return;
-  const [wx,wy]=f.indoor?[0,0]:hearthWind(), seed=hash2(f.x,f.y)*13;
+  const [wx,wy]=(f.indoor || floorFire(f))?[0,0]:hearthWind(), seed=hash2(f.x,f.y)*13;
   const scale=f.field || f.indoor ? .76 : 1;
   ctx.save();ctx.translate(f.x,f.y);ctx.scale(scale,scale);
   for(let i=0;i<7;i++){
