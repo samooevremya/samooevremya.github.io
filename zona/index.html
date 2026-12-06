@@ -3206,8 +3206,18 @@ function goTo(e, tx, ty, speed, dt) {
         return dst(a.x,a.y,e.x+t*dx,e.y+t*dy)<a.r+e.r;
       });
     e.path=direct?[e.goal]:findPath(e.x,e.y,tx,ty,true,e.r);
-    if(!e.path){e.routeRetry=.9;return distance;}
-    if(!direct)e.path.push(e.goal);
+    if(e.path){if(!direct)e.path.push(e.goal);}
+    else{
+      // Door cells are closed to path search. An actor who stopped on a
+      // threshold first steps onto the landing on the side of the target.
+      const door=e.kind==='human' && nearbyPassage(e,T*.75);
+      if(door && (!door.leaf || door.open>.9)){
+        const side=Math.sign(distanceToThreshold(door,{x:tx,y:ty}))||1,reach=residentLandingDistance(door,e);
+        const landing={x:door.x+door.nx*reach*side,y:door.y+door.ny*reach*side};
+        if(clearWalk(e.x,e.y,landing.x,landing.y,e.r))e.path=[landing];
+      }
+      if(!e.path){e.routeRetry=.9;return distance;}
+    }
     e.stuck=0;
   }
   // Reach the centre before turning at a door jamb. Clamp the last step to the waypoint.
@@ -3595,7 +3605,7 @@ function kill(e, src,loud=false,attackWitnesses) {
     if (witnesses) witnessLonerAttack(e, true, witnesses);
     if (e.fac === 'bandit') S.rep += 3;
   } else if (e.fac === 'loner' && (dE(e, P) > 380 || !los(P.x, P.y, e.x, e.y))) {
-    const why = src==='blizzard'?'метель':src === 'anom' ? 'аномалия' : src && src.fac === 'mutant' ? 'слепые псы' : src && src.fac === 'bandit' ? 'бандиты' : src && src.fac === 'army' ? 'военные' : 'неизвестно';
+    const why = src==='blizzard'?'метель':src==='cold'?'мороз':src?.species === 'wolf' ? 'волки' : src && src.fac === 'mutant' ? 'звери' : 'неизвестно';
     if(src==='blizzard')body.reported=true;
     const place=src==='blizzard'?' Место: '+atlasPlace(e.x/T,e.y/T)+'.':'';
     bulletin('Погиб житель ' + e.name + '. Причина: ' + why + '.' + place);
@@ -10313,7 +10323,20 @@ function planStormShelter(e){
   return route?{room:route.to}:null;
 }
 function seekStormShelter(e,dt){
-  if(e.wounded || winterShelter(e) && !e.stormPlan)return;
+  if(e.wounded)return;
+  if(winterShelter(e) && !e.stormPlan){
+    // The threshold already counts as shelter. Step off it into the room so
+    // nobody waits out the storm standing in an open doorway.
+    const door=nearbyPassage(e,T*.75);
+    if(door){
+      const room=winterShelter(e),reach=residentLandingDistance(door,e);
+      for(const side of [1,-1]){
+        const x=door.x+door.nx*reach*side,y=door.y+door.ny*reach*side;
+        if(winterFloor(x,y)===room && clearWalk(e.x,e.y,x,y,e.r)){setCampSeat(e,false);goTo(e,x,y,80,dt);break;}
+      }
+    }
+    return;
+  }
   if(!e.stormPlan){
     if((e.refugeRetry||0)>S.min)return;
     e.stormPlan=planStormShelter(e);
@@ -10601,6 +10624,14 @@ function winterShotSound(sh,prey=null){
     else e.disturbance.watch={x:e.x,y:e.y};
   }
 }
+// The victim did not see who fired. A guard who reaches the spot still
+// recognises an armed stranger standing over the wounded.
+let unseenAttack=null;
+function armedAtScene(e,q){
+  const a=unseenAttack;
+  return !!a && S.min-a.at<20 && dE(q.source,a)<3*T && P.alive && !!WP[S.weapon]?.ammo &&
+    dE(P,a)<5*T && dE(e,P)<7*T && seesActor(e,P);
+}
 function winterAttackWitnesses(victim,meleeHit){
   return ents.filter(e=>{
     if(e===P || e===victim || !e.alive || e.kind!=='human' || e.fac!=='loner' || e.captive || e.wounded)return false;
@@ -10616,6 +10647,7 @@ function winterAttackSeen(victim,witnesses,meleeHit=false,fatal=false){
   const observers=new Set(witnesses);
   if((meleeHit && !fatal && clearNPCShot(victim,P,'witness')) || dE(victim,P)<sight(victim) && seesActor(victim,P) && Math.abs(angD(victim.ang,Math.atan2(P.y-victim.y,P.x-victim.x)))<1.2)observers.add(victim);
   if(!fatal && !observers.has(victim)){
+    unseenAttack={x:victim.x,y:victim.y,at:S.min};
     sayLine(victim,meleeHit?'Помогите!':'В меня стреляют!');
     hearWinterShot(victim,victim);
     sendResponders(victim,victim,false,16*T,observers);
@@ -10706,7 +10738,10 @@ function winterResidentReaction(e,dt){
   if(followSurrender(e,dt))return true;
   const q=e.disturbance;
   const underTerms=S.flags.settlementTerms && settlementDeal(settlementAt(e));
-  if(!underTerms && !q && !e.tgt && P.alive && S.flags.winterWitness?.[e.sid||e.uid] && !winterPost(e) &&
+  // A hiding witness still points the attacker out to a guard who comes in.
+  const guardBeside=q && !winterPost(e) && ents.some(o=>o!==e && o.alive && winterPost(o) && !o.tgt &&
+    dE(o,e)<5*T && clearNPCShot(o,e,'witness'));
+  if(!underTerms && (!q || guardBeside) && !e.tgt && P.alive && S.flags.winterWitness?.[e.sid||e.uid] && !winterPost(e) &&
       S.min>=(e.witnessCall||0) && dE(e,P)<sight(e) &&
       Math.abs(angD(e.ang,Math.atan2(P.y-e.y,P.x-e.x)))<1.2 && seesActor(e,P)){
     hearWinterShot(e,P);sayLine(e,'Это он! Сюда!');e.witnessCall=S.min+30;
@@ -10726,8 +10761,10 @@ function winterResidentReaction(e,dt){
     if(winterPost(e)){
       facePoint(e,q.source,dt);
       const report=q.report;
-      if(!underTerms && report && S.min<report.until && P.alive && dE(e,P)<sight(e) &&
+      const caught=!underTerms && !report && armedAtScene(e,q);
+      if(caught || !underTerms && report && S.min<report.until && P.alive && dE(e,P)<sight(e) &&
           Math.abs(angD(e.ang,Math.atan2(P.y-e.y,P.x-e.x)))<.9 && seesActor(e,P)){
+        if(caught)sayLine(e,'Брось ствол!');
         rememberAttacker(e);
         e.role='hold';e.tacT=2;e.cover=findCover(e,P,24,Math.min(500,dE(e,P)+160));
         delete e.disturbance;return false;
@@ -18711,8 +18748,8 @@ const shoreJobs={
     [391.8,109.65,2,'play'],[395.3,110],[397.35,110.6,3,'warm'],[391.2,110.5],[385,110.5],[384.6,111.6]
   ],
   mitya:[
-    [386.5,114.75,3,'home'],[385.5,112],[385.7,110.3],[388.7,109.25,2,'play'],
-    [391.1,110.1],[394.3,109.75,2,'play'],[397.25,109.15,3,'warm'],[391.8,109.65],[385.5,110.2],[385.5,112]
+    [386.5,114.75,3,'home'],[385.5,111.6],[385.7,110.3],[388.7,109.25,2,'play'],
+    [391.1,110.1],[394.3,109.75,2,'play'],[397.25,109.15,3,'warm'],[391.8,109.65],[385.5,110.2],[385.5,111.6]
   ],
   shorePatrol:[
     [395.4,107.2,6,'watch'],[389.1,108.4],[384.2,109.3,4,'watch'],[383.6,104.9],
