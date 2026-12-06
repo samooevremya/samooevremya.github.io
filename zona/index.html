@@ -3411,8 +3411,21 @@ function clearNPCShot(from,to,vision=false){
   const d=dE(from,to);
   return d<.01 || npcBarrier(from,(to.x-from.x)/d,(to.y-from.y)/d,d,to,vision)>=d;
 }
+// Sight is traced by tiles while bodies collide by pixels, so an actor pressed to a
+// wall can stand in a wall tile. Within one room that tile does not hide him.
+function sightLine(a,b){
+  const sameRoom=winterFloor(a.x,a.y)===winterFloor(b.x,b.y) && !!winterFloor(b.x,b.y);
+  if(!sameRoom)return los(a.x,a.y,b.x,b.y);
+  const ti=Math.floor(b.x/T),tj=Math.floor(b.y/T),d=dE(a,b),n=Math.ceil(d/10);
+  for(let i=1;i<n;i++){
+    const x=a.x+(b.x-a.x)*i/n,y=a.y+(b.y-a.y)*i/n;
+    if(Math.floor(x/T)===ti && Math.floor(y/T)===tj)continue;
+    if(opqAt(x,y))return false;
+  }
+  return true;
+}
 function seesActor(observer, target, openRay=false) {
-  if (!los(observer.x, observer.y, target.x, target.y)) return false;
+  if (!sightLine(observer, target)) return false;
   if(!openRay && observer.kind==='human' && !clearNPCShot(observer,target,true))return false;
   if (!target.crouch) return true;
   const dx = observer.x - target.x, dy = observer.y - target.y, d = Math.hypot(dx, dy);
@@ -10671,6 +10684,11 @@ function winterShotSound(sh,prey=null){
       }
       continue;
     }
+    // A guard already fighting the player follows his shots even out of sight.
+    if(sh===P && e.tgt===P && winterPost(e)){
+      if(dE(e,P)<sight(e)*1.5 && (!e.lastSeen || dE(e.lastSeen,P)>T)){e.lastSeen={x:P.x,y:P.y};e.searchPoint=null;e.exitWatch=null;}
+      e.mem=Math.max(e.mem||0,5);continue;
+    }
     if(e.tgt || e.disturbance?.report || sh!==P && e.disturbance)continue;
     hearWinterShot(e,sh);
     if(winterPost(e))listeners.push(e);
@@ -10689,7 +10707,7 @@ let unseenAttack=null;
 function armedAtScene(e,q){
   const a=unseenAttack;
   return !!a && S.min-a.at<20 && dE(q.source,a)<3*T && P.alive && !!WP[S.weapon]?.ammo &&
-    dE(P,a)<5*T && dE(e,P)<7*T && seesActor(e,P);
+    dE(P,a)<WP[S.weapon].range*.5 && dE(e,P)<sight(e) && clearNPCShot(a,P,'witness') && seesActor(e,P);
 }
 function winterAttackWitnesses(victim,meleeHit){
   return ents.filter(e=>{
@@ -10708,7 +10726,9 @@ function winterAttackSeen(victim,witnesses,meleeHit=false,fatal=false){
   if(!fatal && !observers.has(victim)){
     unseenAttack={x:victim.x,y:victim.y,at:S.min};
     sayLine(victim,meleeHit?'Помогите!':'В меня стреляют!');
-    hearWinterShot(victim,victim);
+    // A wounded guard knows roughly where the bullet came from and turns that way.
+    const turn=winterPost(victim) && !meleeHit?Math.atan2(P.y-victim.y,P.x-victim.x)+rnd(-.3,.3):null;
+    hearWinterShot(victim,turn==null?victim:{x:victim.x+Math.cos(turn)*2*T,y:victim.y+Math.sin(turn)*2*T});
     sendResponders(victim,victim,false,16*T,observers);
   }
   let caller=null,challenge=false;
