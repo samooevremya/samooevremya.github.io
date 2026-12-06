@@ -1959,7 +1959,16 @@ body.berezki #cancel-fire-site{
 @media (max-height:380px){
   .field-guide .guide-say p{font-size:14px}
   .field-guide .guide-say canvas{width:54px;height:54px}
+  .field-guide .guide-say.top{top:60px;width:min(330px,calc(100vw - 28px))}
+  .field-guide .guide-say:has(.guide-next) canvas{display:none}
+  .field-guide .guide-say{padding:8px 10px 9px}
+  .field-guide .guide-say p{font-size:13.5px;line-height:1.25}
 }
+.field-guide .guide-foot{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 10px;margin-top:7px}
+.field-guide .guide-foot i{margin-top:0;flex:1 1 150px}
+.field-guide .guide-next{flex:none;margin-left:auto;min-height:44px;padding:0 16px;pointer-events:auto;cursor:pointer;
+  background:#3a3326;border:1px solid #9a8055;border-left:3px solid #e4b574;border-radius:2px;color:#ecdcbc;font:500 14px/1 mz-rubik,sans-serif}
+.field-guide .guide-next:is(:hover,:focus-visible){outline:2px solid #d9b37a;outline-offset:-2px}
 
 </style>
 <script>(() => {
@@ -25922,25 +25931,54 @@ function ineiRaised(){return $('b-inei')?.getAttribute('aria-pressed')==='true';
 function pagerTabs(){
   return [...document.querySelectorAll('#ov button')].filter(b=>/^(Карта|Журнал|Награды|Данные)$/.test(b.textContent.trim()));
 }
+function pagerClose(){
+  return [...document.querySelectorAll('#ov .pager-key')].find(b=>b.textContent.trim()==='Закрыть');
+}
+// Огонёк обогрева гаснет на холоде, но место его на часах показываем всегда.
+function ineiLamp(){
+  const lamp=document.querySelector('.inei-heating');
+  if(!lamp?.hidden)return lamp;
+  // Меряем невидимую лампочку: часы повёрнуты, поэтому место берём у самой лампочки.
+  lamp.style.visibility='hidden';lamp.hidden=false;
+  const r=lamp.getBoundingClientRect();
+  lamp.hidden=true;lamp.style.visibility='';
+  return {x:r.x,y:r.y,w:r.width,h:r.height};
+}
+const pagerShell=()=>panel?.kind==='pda'?document.querySelector('#ov .pda'):null;
+// Шаг может требовать, чтобы что-то было открыто (needs). Если игрок отпустил
+// «Иней» или закрыл пейджер раньше времени, объяснение остаётся на месте, а мел
+// показывает, как вернуть нужное на экран (away). Шаги «почитать» листаются
+// кнопкой «Дальше» (next — через сколько секунд она появится).
 function wakeGuideSteps(){
+  const ineiAgain={hint:guideSay('Зажми «Иней» ещё раз, чтобы посмотреть','Зажми F ещё раз, чтобы посмотреть'),
+    marks:[{el:()=>$('b-inei'),tag:'«Иней»',sub:guideSay('зажми снова','держи F')}]};
   return [
     {say:'Глянь на левую руку. Вот он, «Иней». Зажми-ка и держи, не отпускай.',
       hint:guideSay('Удерживай кнопку «Иней»','Удерживай F'),
       marks:[{el:()=>$('b-inei'),tag:'«Иней»',sub:guideSay('зажми и держи','держи F')}],
       ready:()=>ineiRaised()},
-    {say:'В окошке — сколько градусов вокруг. Стрелка — твоё тепло. Пошла вниз — ищи, где согреться: костёр, печку, подъезд.',
-      hint:'Отпусти, когда прочитаешь',at:'top',
-      marks:[{el:()=>document.querySelector('.inei-air'),tag:'Воздух',sub:'градусы вокруг',pad:5},
-        {el:()=>document.querySelector('.inei-needle'),tag:'Твоё тепло',sub:'ниже — холоднее',pad:9}],
-      ready:s=>s.t>1.6 && !ineiRaised(),lost:()=>false},
+    // Часы маленькие: каждую деталь показываем отдельным шагом, по одной подписи.
+    {say:'В окошке — сколько градусов вокруг. Чем ниже, тем быстрее уходит тепло.',
+      hint:'Прочитай и нажми «Дальше»',at:'top',next:.8,needs:ineiRaised,away:ineiAgain,
+      marks:[{el:()=>document.querySelector('.inei-air'),tag:'Воздух',sub:'градусы вокруг',pad:5}],ready:()=>false},
+    {say:'Стрелка — твоё тепло. Пошла вниз — ищи, где согреться. Упадёт до конца — замёрзнешь.',
+      hint:'Прочитай и нажми «Дальше»',at:'top',next:.8,needs:ineiRaised,away:ineiAgain,
+      marks:[{el:()=>document.querySelector('.inei-needle'),tag:'Твоё тепло',sub:'ниже — холоднее',pad:9}],ready:()=>false},
+    {say:'А огонёк загорается, когда греешься: у костра, у печки, в подъезде. Горит — стрелка пойдёт вверх.',
+      hint:'Прочитай и нажми «Дальше»',at:'top',next:.8,needs:ineiRaised,away:ineiAgain,
+      marks:[{el:ineiLamp,tag:'Огонёк',sub:'горит — греешься',pad:8}],ready:()=>false},
     {say:'А это пейджер. Там карта, журнал заданий и награды. Открой.',
       hint:guideSay('Нажми кнопку «Пейджер»','Нажми M'),
       marks:[{el:()=>$('t-pda'),tag:'Пейджер',sub:guideSay('нажми','клавиша M')}],
       ready:()=>panel?.kind==='pda'},
     {say:'Карта — где ты и куда идти. Журнал — что поручили. Награды — кто сколько обещал. В «Данных» пиши что хочешь.',
-      hint:'Закрой пейджер, когда посмотришь',at:'top',
-      marks:[{el:pagerTabs,tag:'Вкладки',sub:'нажимай по очереди',pad:3}],
-      ready:s=>s.t>1 && panel?.kind!=='pda'}
+      hint:guideSay('Посмотри вкладки, потом нажми «Закрыть» вверху справа','Посмотри вкладки, потом «Закрыть», Esc или M'),at:'top',
+      light:pagerShell,needs:()=>panel?.kind==='pda',
+      away:{hint:guideSay('Открой пейджер ещё раз, чтобы посмотреть','Нажми M, чтобы открыть пейджер'),
+        marks:[{el:()=>$('t-pda'),tag:'Пейджер',sub:guideSay('открой снова','клавиша M')}]},
+      marks:[{el:pagerTabs,tag:'Вкладки',sub:'нажимай по очереди',pad:3},
+        {el:pagerClose,tag:'Закрыть',sub:guideSay('когда посмотришь','или Esc, M'),pad:4}],
+      ready:s=>s.on>1.5 && panel?.kind!=='pda'}
   ];
 }
 // Подсказки по месту для того, кто ответил «разберусь сам».
@@ -25954,7 +25992,7 @@ const fieldHints={
 };
 function startFieldGuide(steps,done=()=>{},quiet=false){
   endFieldGuide(false);
-  Object.assign(fieldGuide,{steps,i:0,t:0,done,quiet,shape:''});
+  Object.assign(fieldGuide,{steps,i:0,t:0,on:0,done,quiet,shape:''});
   fieldGuide.root=el('div','field-guide');fieldGuide.root.setAttribute('aria-live','polite');
   document.body.append(fieldGuide.root);
   drawFieldGuide();
@@ -25970,15 +26008,26 @@ function endFieldGuide(finished=true){
   Object.assign(fieldGuide,{steps:null,root:null,done:null,shape:''});
   if(finished)done?.();
 }
+function nextGuideStep(){
+  const g=fieldGuide;
+  if(!g.steps)return;
+  g.i++;g.t=g.on=0;g.shape='';
+  if(g.i>=g.steps.length){endFieldGuide();return;}
+  drawFieldGuide();
+}
+// «Дальше» с клавиатуры: Enter или пробел, когда кнопка уже показана.
+addEventListener('keydown',e=>{
+  const g=fieldGuide,step=g.steps?.[g.i];
+  if(!step?.next || g.t<step.next || !/^(Enter| )$/.test(e.key))return;
+  e.preventDefault();e.stopPropagation();nextGuideStep();
+},true);
 function tickFieldGuide(dt){
   const g=fieldGuide;
   if(!g.steps)return;
   const step=g.steps[g.i];g.t+=dt;
+  if(!step.needs || step.needs())g.on+=dt;
   if(g.quiet && g.t>9){endFieldGuide();return;}
-  if(step.ready({t:g.t})){
-    g.i++;g.t=0;g.shape='';
-    if(g.i>=g.steps.length){endFieldGuide();return;}
-  }
+  if(step.ready({t:g.t,on:g.on})){nextGuideStep();return;}
   drawFieldGuide();
 }
 function tickFieldHints(){
@@ -25989,8 +26038,8 @@ function tickFieldHints(){
   if(!seen.pager && q.stage==='tamara'){seen.pager=1;startFieldGuide([fieldHints.pager()],()=>{},true);}
 }
 function guideRects(mark){
-  const found=mark.el(),list=(Array.isArray(found)?found:[found]).filter(e=>e?.isConnected && e.getClientRects().length);
-  const rs=list.map(e=>e.getBoundingClientRect()).filter(r=>r.width>2 && r.height>2);
+  const found=mark.el(),list=(Array.isArray(found)?found:[found]).filter(e=>e && (!e.nodeType || e.isConnected && e.getClientRects().length));
+  const rs=list.map(e=>e.nodeType?e.getBoundingClientRect():{left:e.x,top:e.y,right:e.x+e.w,bottom:e.y+e.h,width:e.w,height:e.h}).filter(r=>r.width>2 && r.height>2);
   if(!rs.length)return null;
   const x=Math.min(...rs.map(r=>r.left)),y=Math.min(...rs.map(r=>r.top));
   return {x,y,w:Math.max(...rs.map(r=>r.right))-x,h:Math.max(...rs.map(r=>r.bottom))-y};
@@ -26011,12 +26060,26 @@ function chalkArrow(ax,ay,cx,cy,rx,ry,bend){
   return `M${f(ax)} ${f(ay)}Q${f(mx)} ${f(my)} ${f(ex)} ${f(ey)}`+
     `M${f(ex-Math.cos(ha-.45)*hl)} ${f(ey-Math.sin(ha-.45)*hl)}L${f(ex)} ${f(ey)}L${f(ex-Math.cos(ha+.5)*hl)} ${f(ey-Math.sin(ha+.5)*hl)}`;
 }
+// Реплика не должна закрывать то, что показываем: пробуем углы экрана и берём
+// тот, где она меньше всего ложится на обведённое.
+function placeGuideSay(say,rects,skip){
+  const W=innerWidth,H=innerHeight,w=say.offsetWidth,h=say.offsetHeight,top=say.classList.contains('top');
+  const sb=skip?.getBoundingClientRect(),under=sb?sb.bottom+6:12,m=14;
+  const spots=[[W-w-m,under],[m,under],[m,H-h-12],[W-w-m,H-h-12]];
+  if(!top)spots.unshift(spots.splice(2,1)[0]);
+  const hit=([x,y])=>rects.reduce((a,r)=>r?a+Math.max(0,Math.min(x+w,r.x+r.w+12)-Math.max(x,r.x-12))*Math.max(0,Math.min(y+h,r.y+r.h+12)-Math.max(y,r.y-12)):a,0);
+  const [x,y]=spots.map(p=>[clamp(p[0],m,Math.max(m,W-w-m)),clamp(p[1],8,Math.max(8,H-h-8))]).reduce((best,p)=>hit(p)<hit(best)?p:best);
+  Object.assign(say.style,{left:x+'px',top:y+'px',right:'auto',bottom:'auto'});
+}
 function drawFieldGuide(){
   const g=fieldGuide,step=g.steps?.[g.i];
   if(!step || !g.root)return;
   const W=innerWidth,H=innerHeight;
-  const rects=step.marks.map(guideRects);
-  const shape=g.i+'|'+W+'x'+H+'|'+rects.map(r=>r?[r.x,r.y,r.w,r.h].map(Math.round).join(','):'-').join(';');
+  const away=step.needs && !step.needs() && step.away,view=away||step;
+  const nextOn=!!step.next && g.t>=step.next;
+  const rects=view.marks.map(guideRects),light=away?null:step.light?.(),lit=light?.isConnected?light.getBoundingClientRect():null;
+  const box=r=>r?[r.x,r.y,r.w,r.h].map(Math.round).join(','):'-';
+  const shape=g.i+(away?'a':'')+(nextOn?'n':'')+'|'+W+'x'+H+'|'+rects.map(box).join(';')+'|'+box(lit);
   if(shape===g.shape)return;
   g.shape=shape;
   const root=g.root;root.replaceChildren();root.classList.toggle('quiet',!!g.quiet);root.classList.toggle('over-panel',!!panel);
@@ -26026,7 +26089,13 @@ function drawFieldGuide(){
   const body=el('div');
   const who=el('b','',g.quiet?'Подсказка':'Михалыч');
   if(!g.quiet && g.steps.length>1)who.append(el('small','guide-step',(g.i+1)+' / '+g.steps.length));
-  body.append(who,el('p','',step.say),el('i','',step.hint));
+  const foot=el('div','guide-foot');foot.append(el('i','',view.hint));
+  if(nextOn){
+    const next=el('button','guide-next','Понятно, дальше');next.type='button';
+    next.onclick=e=>{e.stopPropagation();nextGuideStep();};
+    foot.append(next);
+  }
+  body.append(who,el('p','',step.say),foot);
   if(!g.quiet)say.append(face);
   say.append(body);
   if(!g.quiet){
@@ -26036,16 +26105,19 @@ function drawFieldGuide(){
   }
   root.append(say);
   const tags=[];
-  for(const [n,mark] of step.marks.entries()){
+  for(const [n,mark] of view.marks.entries()){
     const r=rects[n];if(!r || !mark.tag)continue;
     const tag=el('div','guide-tag');tag.append(el('span','',mark.tag),el('small','',mark.sub||''));
     root.append(tag);tags.push({tag,r,mark});
   }
+  placeGuideSay(say,rects,root.querySelector('.guide-skip'));
   const sayBox=say.getBoundingClientRect(),taken=[sayBox];
+  // Открытое окно (пейджер) целиком остаётся на свету, тень лежит только вокруг.
+  const pane=lit?`<rect x="${lit.x-2}" y="${lit.y-2}" width="${lit.width+4}" height="${lit.height+4}" rx="16" fill="#000"/>`:'';
   let holes='',marks='';
   for(const [n,{tag,r,mark}] of tags.entries()){
     const pad=mark.pad??10,cx=r.x+r.w/2,cy=r.y+r.h/2,rx=r.w/2+pad,ry=r.h/2+pad;
-    holes+=`<ellipse cx="${cx}" cy="${cy}" rx="${rx*1.35}" ry="${ry*1.35}"/>`;
+    if(!lit)holes+=`<ellipse cx="${cx}" cy="${cy}" rx="${rx*1.35}" ry="${ry*1.35}"/>`;
     marks+=`<path d="${chalkLoop(cx,cy,rx,ry,n*1.3+g.i)}"/>`;
     // Подпись ставим туда, где есть место: слева, справа, ниже или выше.
     const tw=tag.offsetWidth,th=tag.offsetHeight,gap=34;
@@ -26054,7 +26126,7 @@ function drawFieldGuide(){
       !taken.some(b=>x<b.right+6 && x+tw>b.left-6 && y<b.bottom+6 && y+th>b.top-6) &&
       !rects.some(o=>o && x<o.x+o.w+4 && x+tw>o.x-4 && y<o.y+o.h+4 && y+th>o.y-4);
     // Тесно со всех сторон: берём место, где подпись меньше всего что-то закрывает, и прижимаем к экрану.
-    const cover=([x,y])=>taken.reduce((a,b)=>a+Math.max(0,Math.min(x+tw,b.right)-Math.max(x,b.left))*Math.max(0,Math.min(y+th,b.bottom)-Math.max(y,b.top)),0);
+    const cover=([x,y])=>[...taken,...rects.filter(Boolean).map(o=>({left:o.x,top:o.y,right:o.x+o.w,bottom:o.y+o.h}))].reduce((a,b)=>a+Math.max(0,Math.min(x+tw,b.right)-Math.max(x,b.left))*Math.max(0,Math.min(y+th,b.bottom)-Math.max(y,b.top)),0);
     let [x,y]=spots.find(fits)||spots.map(p=>[clamp(p[0],8,W-tw-8),clamp(p[1],8,H-th-8)]).sort((a,b)=>cover(a)-cover(b))[0];
     tag.style.left=x+'px';tag.style.top=y+'px';
     taken.push({left:x,top:y,right:x+tw,bottom:y+th});
@@ -26066,7 +26138,7 @@ function drawFieldGuide(){
   svg.setAttribute('width',W);svg.setAttribute('height',H);
   svg.innerHTML=`<defs><filter id="guide-soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="16"/></filter>
     <filter id="guide-chalk"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="4"/><feDisplacementMap in="SourceGraphic" scale="2.6"/><feGaussianBlur stdDeviation=".35"/></filter>
-    <mask id="guide-light"><rect width="100%" height="100%" fill="#fff"/><g filter="url(#guide-soft)" fill="#000">${holes}</g></mask></defs>
+    <mask id="guide-light"><rect width="100%" height="100%" fill="#fff"/><g filter="url(#guide-soft)" fill="#000">${holes}</g>${pane}</mask></defs>
     ${g.quiet?'':'<rect class="guide-dim" width="100%" height="100%" mask="url(#guide-light)"/>'}
     <g filter="url(#guide-chalk)" fill="none" stroke-linecap="round" stroke-linejoin="round">
       <g class="guide-chalk-shade" transform="translate(0 1.5)">${marks}</g><g class="guide-chalk">${marks}</g></g>`;
