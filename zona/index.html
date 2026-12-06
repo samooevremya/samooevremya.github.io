@@ -3216,6 +3216,14 @@ function goTo(e, tx, ty, speed, dt) {
         const landing={x:door.x+door.nx*reach*side,y:door.y+door.ny*reach*side};
         if(clearWalk(e.x,e.y,landing.x,landing.y,e.r))e.path=[landing];
       }
+      // A target on a threshold is reached at the landing on the actor's side.
+      const end=!e.path && e.kind==='human' && nearbyPassage({x:tx,y:ty},T*.75);
+      if(end){
+        const side=Math.sign(distanceToThreshold(end,e))||1,reach=residentLandingDistance(end,e);
+        const landing={x:end.x+end.nx*reach*side,y:end.y+end.ny*reach*side};
+        e.path=findPath(e.x,e.y,landing.x,landing.y,true,e.r);
+        if(e.path)e.path.push(landing);
+      }
       if(!e.path){e.routeRetry=.9;return distance;}
     }
     e.stuck=0;
@@ -3792,6 +3800,7 @@ function guardCover(e,t,W,d,dt){
   }
   e.firingSpot=null;
   if(e.cover && dE(e,e.cover)>9){e.crouch=0;e.inCover=0;goTo(e,e.cover.x,e.cover.y,118,dt);return;}
+  if(e.cover && !e.inCover && chance(.6))callout(e,'cover');
   e.inCover=e.cover?1:0;
   if(!e.cover && d>W.range*.8)goTo(e,t.x,t.y,98,dt);
   else e.crouch=(e.cover || d>160) && e.cool>W.rate?1:0;
@@ -3810,11 +3819,20 @@ function combatHuman(e, t, W, dt) {
   const visible=inRange && seesActor(e,t,openRay), see=visible && openRay;
   if(visible && winterPost(e) && e.lastSeen && dE(t,e.lastSeen)>2)
     e.seenHeading=Math.atan2(t.y-e.lastSeen.y,t.x-e.lastSeen.x);
-  if (visible) { e.searchPoint=null;e.lastSeen = { x: t.x, y: t.y }; e.mem = winterPost(e)?5:t===P && e.angry?35:8; e.react -= dt; e.unseen = 0; }
+  if (visible) { e.searchPoint=null;e.exitWatch=null;e.lastSeen = { x: t.x, y: t.y }; e.mem = winterPost(e)?5:t===P && e.angry?35:8; e.react -= dt; e.unseen = 0; }
   else { e.mem -= dt; e.unseen = (e.unseen || 0) + dt; }
   if(winterPost(e) && !visible){
     e.mem=Math.min(5,e.mem);
-    if(e.mem<=0 || !e.lastSeen){e.searchPoint=null;e.tgt=null;e.role=null;e.aw=0;e.crouch=0;e.cover=null;return;}
+    if(e.unseen-dt<1.5 && e.unseen>=1.5 && !e.cover)callout(e,'lost');
+    // A guard who reached a door or stair of the room the attacker hid in keeps
+    // watching it for a while instead of giving up after five seconds.
+    const hold=holdingExit(e);
+    if(hold){
+      if(e.exitWatch==null){e.exitWatch=20;callout(e,'exit');}
+      e.exitWatch-=dt;
+      if(e.exitWatch>0){e.mem=Math.max(e.mem,1);e.crouch=1;e.ang+=angD(e.ang,Math.atan2(e.lastSeen.y-e.y,e.lastSeen.x-e.x))*Math.min(1,dt*5);return;}
+    }
+    if(e.mem<=0 || !e.lastSeen){e.searchPoint=null;e.tgt=null;e.role=null;e.aw=0;e.crouch=0;e.cover=null;e.exitWatch=null;e.side=0;return;}
     // Turning away on the run to cover does not end the fight: finish the move and
     // watch the last place the attacker stood.
     // After a short wait in cover the guard leans out at a nearby firing spot.
@@ -3904,8 +3922,10 @@ function combatHuman(e, t, W, dt) {
     if (e.cover && dst(e.x, e.y, e.cover.x, e.cover.y) > 10) { e.crouch = 0; e.inCover = 0; goTo(e, e.cover.x, e.cover.y, 105, dt); }
     else { e.inCover = !!e.cover; e.crouch = e.cover ? (e.cool > W.rate * 1.2 ? 1 : 0) : 0; if (!e.cover && d < pref - 60) goTo(e, e.x - Math.cos(want) * 60, e.y - Math.sin(want) * 60, 70, dt); }
   } else if (e.role === 'flank') {
+    const fresh=!e.side;
     if (!e.side) e.side = chance(0.5) ? 1 : -1;
     const fa = want + Math.PI + e.side * 1.25, fx = t.x + Math.cos(fa) * pref, fy = t.y + Math.sin(fa) * pref;
+    if(fresh)callout(e,Math.cos(want)*(fy-e.y)-Math.sin(want)*(fx-e.x)>0?'flankR':'flankL',true);
     e.crouch = 0; e.inCover = 0;
     if (!clearFooting(fx,fy,e.r) || goTo(e, fx, fy, 112, dt) < 30 || e.routeRetry>0 || e.stuck > 1) { e.role = 'hold'; e.cover = null; }
   } else {
@@ -5469,14 +5489,12 @@ for (let i = 0; i < 7; i++) WX.clouds.push({ x: rnd(0, WW), y: rnd(0, WH), r: rn
 const sheltered = (x, y) => HOUSES.some(h => x > h.x*T && x < (h.x+h.w)*T && y > h.y*T && y < (h.y+h.h)*T);
 
 const CALL = {
-  loner: { combat: ['Контакт!', 'Вижу врага!', 'Прикрой меня!', 'Обходи слева!', 'Получай!'], reload: ['Перезаряжаюсь!', 'Пустой, прикрой!'], hurt: ['Зацепило!', 'Ах ты ж...', 'Ранен!'],
-    nade: ['Граната!', 'Ложись!'], greet: ['Здорово.', 'Как сам?', 'Удачной охоты.', 'О, живой ещё?', 'Заходи к костру.'], bad: ['Ходят тут всякие...', 'Иди мимо.', 'Глаза б мои не видели.'],
-    idle: ['Эх, сейчас бы домой...', 'Кто знает, где тут нормальный хабар?', 'Тихо сегодня. Не к добру.', 'Опять погода портится.', 'Говорят, на Свалке опять стреляли.',
-      'Дай закурить, а?', 'Слышь, а артефакты правда лечат?', 'Вчера псов у насыпи видел, штук пять.', 'Консервы кончаются, надо к Сидоровичу.', 'Ты гитару-то не ломай, она одна на всю деревню.'] }
+  loner: { combat: ['Вот он!', 'Вижу его!', 'Стой, стрелять буду!'], reload: ['Перезаряжаюсь!', 'Пустой, прикрой!'], hurt: ['Зацепило!', 'Ах ты ж...', 'Ранен!'],
+    nade: ['Граната!', 'Ложись!'], cover: ['Прикрываю!', 'Держу его!', 'Я за укрытием!'], flankL: ['Обхожу слева!'], flankR: ['Обхожу справа!'],
+    lost: ['Не вижу его!', 'Ушёл! Где он?'], exit: ['Держу выход.', 'Отсюда не выйдет.'] }
 };
 function callout(e, kind, force) {
   if (!e.alive || e === P || e.kind !== 'human' || e.wounded || e.captive) return;
-  if(kind==='idle' && campAct?.actor===e)return;
   const bank = CALL[e.fac] && CALL[e.fac][kind]; if (!bank) return;
   if (!force && e.bub && e.bub.life > 1) return;
   if (dE(e, P) > 520) return;
@@ -10962,19 +10980,40 @@ function settlementCare(e,dt){
   }
   return false;
 }
+// A door counts as reached at its landing: the threshold itself is closed to path search.
+function searchArrived(e,p){
+  const door=winterPassages.includes(p)?p:nearbyPassage(p,T*.75);
+  return dE(e,p)<=(door?residentLandingDistance(door,e)+10:16);
+}
+// The guard has reached a door or stair of the room where the attacker was last seen.
+function holdingExit(e){
+  const last=e.lastSeen,p=e.searchPoint;
+  return !!p && p!==last && searchArrived(e,p) && !!(winterFloor(last.x,last.y) || nearbyPassage(last,T*.75));
+}
 function searchLastSeen(e,dt){
   const last=e.lastSeen;
-  if(dE(e,last)>20 && !e.searchPoint){approachIncident(e,last,dt);return;}
+  if(!searchArrived(e,last) && dE(e,last)>20 && !e.searchPoint){approachIncident(e,last,dt);return;}
   if(!e.searchPoint){
-    const room=winterFloor(last.x,last.y);
-    const exits=[...(room?.flights||[]).filter(f=>!f.blocked),...winterPassages].filter(p=>dE(p,last)<5*T && dE(p,last)>20 &&
-      clearWalk(e.x,e.y,p.x,p.y,e.r));
-    const cost=p=>dE(p,last)+(e.seenHeading==null?0:Math.abs(angD(e.seenHeading,Math.atan2(p.y-last.y,p.x-last.x)))*T);
-    exits.sort((a,b)=>cost(a)-cost(b));
-    const point=exits.find(p=>!ents.some(o=>o!==e && o.alive && o.searchPoint===p));
-    e.searchPoint=point||last;sayLine(e,point?(room?.flights?.includes(point)?'Я к лестнице.':'Проверю проход.'):'Здесь пусто.');
+    // Seen in a doorway: the first guard holds that door, the others take the
+    // remaining exits of the room behind it.
+    const door=nearbyPassage(last,T*.75);
+    let from=last,room=winterFloor(last.x,last.y);
+    if(door){
+      const side=-(Math.sign(distanceToThreshold(door,e))||1),reach=residentLandingDistance(door,e);
+      from={x:door.x+door.nx*reach*side,y:door.y+door.ny*reach*side};room=room||winterFloor(from.x,from.y);
+      if(!ents.some(o=>o!==e && o.alive && o.searchPoint===door)){e.searchPoint=door;sayLine(e,'Он в доме. Держу дверь.');}
+    }
+    if(!e.searchPoint){
+      const exits=[...(room?.flights||[]).filter(f=>!f.blocked),...winterPassages].filter(p=>p!==door && dE(p,from)<5*T && dE(p,from)>20 &&
+        clearWalk(e.x,e.y,p.x,p.y,e.r));
+      const cost=p=>dE(p,from)+(e.seenHeading==null?0:Math.abs(angD(e.seenHeading,Math.atan2(p.y-from.y,p.x-from.x)))*T);
+      exits.sort((a,b)=>cost(a)-cost(b));
+      const point=exits.find(p=>!ents.some(o=>o!==e && o.alive && o.searchPoint===p));
+      e.searchPoint=point||door||last;
+      sayLine(e,point?(room?.flights?.includes(point)?'Я к лестнице.':'Проверю проход.'):door?'Прикрываю дверь.':'Здесь пусто.');
+    }
   }
-  if(dE(e,e.searchPoint)>16)approachIncident(e,e.searchPoint,dt);
+  if(!searchArrived(e,e.searchPoint))approachIncident(e,e.searchPoint,dt);
   else e.crouch=1;
 }
 
