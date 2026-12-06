@@ -3775,6 +3775,27 @@ function npcGrenade(e, x, y) {
   callout(e, 'nade', true);
   if (dst(x, y, P.x, P.y) < 300) msg('Граната! Уходи с места!', 'bad');
 }
+// A settlement guard fights from cover near the attacker: runs there, ducks between
+// shots and changes place once the cover no longer stands between them.
+function guardCoverSpot(e,t){
+  const d=dE(e,t),c=findCover(e,t,Math.min(120,d),Math.min(WP[e.wpn].range*.8,d+120));
+  return c && dE(e,c)<=4*T?c:null;
+}
+function guardCover(e,t,W,d,dt){
+  if(e.cover){
+    const c=e.cover,k=dE(c,t)||1;
+    if(dE(e,c)>5*T || k>W.range*.85 || npcBarrier(c,(t.x-c.x)/k,(t.y-c.y)/k,54,t)>=54)e.cover=null;
+  }
+  if(!e.cover && e.tacT<=0){
+    e.tacT=rnd(3,5);
+    e.cover=guardCoverSpot(e,t);
+  }
+  e.firingSpot=null;
+  if(e.cover && dE(e,e.cover)>9){e.crouch=0;e.inCover=0;goTo(e,e.cover.x,e.cover.y,118,dt);return;}
+  e.inCover=e.cover?1:0;
+  if(!e.cover && d>W.range*.8)goTo(e,t.x,t.y,98,dt);
+  else e.crouch=(e.cover || d>160) && e.cool>W.rate?1:0;
+}
 function combatHuman(e, t, W, dt) {
   if(!e.inBattle){
     e.inBattle=true;
@@ -3794,6 +3815,22 @@ function combatHuman(e, t, W, dt) {
   if(winterPost(e) && !visible){
     e.mem=Math.min(5,e.mem);
     if(e.mem<=0 || !e.lastSeen){e.searchPoint=null;e.tgt=null;e.role=null;e.aw=0;e.crouch=0;e.cover=null;return;}
+    // Turning away on the run to cover does not end the fight: finish the move and
+    // watch the last place the attacker stood.
+    // After a short wait in cover the guard leans out at a nearby firing spot.
+    if(e.cover && e.unseen<4){
+      if(dE(e,e.cover)>9){e.crouch=0;goTo(e,e.cover.x,e.cover.y,118,dt);return;}
+      e.inCover=1;e.crouch=1;e.ang+=angD(e.ang,Math.atan2(e.lastSeen.y-e.y,e.lastSeen.x-e.x))*Math.min(1,dt*7);
+      e.coverWait=(e.coverWait||0)+dt;
+      if(e.coverWait<1.4)return;
+      const spot=battlePosition(e,e.lastSeen,28,WP[e.wpn].range*.8,false);
+      e.coverWait=0;e.cover=null;e.tacT=rnd(2.5,4);e.firingSpot=spot && dE(e,spot)<4*T?spot:null;
+    }
+    e.inCover=0;
+    if(e.firingSpot && e.unseen<7){
+      if(dE(e,e.firingSpot)>9){e.crouch=0;goTo(e,e.firingSpot.x,e.firingSpot.y,110,dt);return;}
+      e.firingSpot=null;
+    }
     searchLastSeen(e,dt);return;
   }
   const want = Math.atan2(t.y - e.y, t.x - e.x);
@@ -3815,7 +3852,9 @@ function combatHuman(e, t, W, dt) {
   if (!e.role) { e.tacT=0; e.role = pickRole(e, t); e.morale = e.morale === undefined ? 1 : e.morale; if (e.nade === undefined) e.nade = (e.fac === 'army' ? 0.6 : e.fac === 'bandit' ? 0.35 : 0.2) > Math.random() ? 1 : 0; }
   e.tacT = (e.tacT || 0) - dt;
   // бегство при потере духа
-  if (e.morale < 0.35 && e.hp < e.maxhp * 0.5 && !e.guard) {
+  const spent=winterPost(e) && !e.fellBack && e.hp<e.maxhp*.3 && !e.inv.medkit && !e.inv.bandage;
+  if (spent || e.routT>0 || e.morale < 0.35 && e.hp < e.maxhp * 0.5 && !e.guard) {
+    if(spent)e.fellBack=1;
     if (!e.routT) {
       e.routT=rnd(5,8);e.cover=findCover(e,t,Math.max(30,d-30),d+230);callout(e,'hurt',true);
     }
@@ -3858,10 +3897,7 @@ function combatHuman(e, t, W, dt) {
   const pref = W.pref || 20;
   // движение по роли
   if (W.melee) { e.crouch = 0; goTo(e, t.x, t.y, 110, dt); }
-  else if (winterPost(e) && t===P && see && e.role==='hold'){
-    if(d>W.range*.8)goTo(e,t.x,t.y,98,dt);
-    else e.crouch=d>160 && e.cool>W.rate?1:0;
-  }
+  else if (winterPost(e) && t===P && see && e.role==='hold')guardCover(e,t,W,d,dt);
   else if (e.guard && (d<W.range*.92 && lineClear(e,t) || e.guard!=='bridge')) { e.crouch = d > 160 ? 1 : 0; }
   else if (e.role === 'hold') {
     if (e.tacT <= 0) { e.tacT = rnd(4, 8); e.cover = findCover(e, t, Math.max(120, pref - 60), pref + 160); }
@@ -10520,6 +10556,11 @@ function winterPackVitals(){
 function winterPost(e){
   return e.kind==='human' && e.fac==='loner' && (e.defendsSettlement || !e.protectedResident && !e.service) && !!WP[e.wpn]?.ammo;
 }
+// The first guard on an attacker holds; the next one goes round the side.
+function guardRole(e){
+  const mates=ents.filter(o=>o!==e && o.alive && winterPost(o) && o.tgt===P);
+  return mates.some(o=>o.role==='hold') && !mates.some(o=>o.role==='flank')?'flank':'hold';
+}
 function facePoint(e,p,dt){
   e.ang+=angD(e.ang,Math.atan2(p.y-e.y,p.x-e.x))*Math.min(1,dt*6);
 }
@@ -10664,7 +10705,7 @@ function winterAttackSeen(victim,witnesses,meleeHit=false,fatal=false){
       const fresh=e.tgt!==P;
       rememberAttacker(e);
       if(fresh){
-        e.role='hold';e.tacT=2;e.nade=0;e.cover=findCover(e,P,24,Math.min(500,dE(e,P)+160));
+        e.role=guardRole(e);e.tacT=0;e.nade=0;e.cover=guardCoverSpot(e,P);
         if(!challenge){sayLine(e,meleeHit?'Брось нож!':'Стреляет! В укрытие!');challenge=true;}
       }
     }
@@ -10766,7 +10807,7 @@ function winterResidentReaction(e,dt){
           Math.abs(angD(e.ang,Math.atan2(P.y-e.y,P.x-e.x)))<.9 && seesActor(e,P)){
         if(caught)sayLine(e,'Брось ствол!');
         rememberAttacker(e);
-        e.role='hold';e.tacT=2;e.cover=findCover(e,P,24,Math.min(500,dE(e,P)+160));
+        e.role=guardRole(e);e.tacT=0;e.cover=guardCoverSpot(e,P);
         delete e.disturbance;return false;
       }
       if(q.watch){
