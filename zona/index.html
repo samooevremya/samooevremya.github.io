@@ -6832,6 +6832,7 @@ function updateHumanMotion(e,g,dx,dy,d,dt,tele){
   g.look=lerp(g.look,look,1-Math.exp(-16*dt));
   if(tele || fixed){g.drive=0;g.pack=0;}
   if(e===P)updateWinterColdPose(g,dt,walk||tele||fixed||Math.abs(turn)>.12);
+  else updateResidentColdPose(e,g,dt,walk||tele||fixed||Math.abs(turn)>.12);
   if(walk && !e.jumpT)snowFromBoot(e,g,g.cycle,advance);
   const tread=stairContact(e,g,dy,walk,running);
   const step=Math.floor(g.cycle/Math.PI);
@@ -6993,9 +6994,9 @@ function paintMotionHuman(target,e,opacity){
   const breath=Math.sin(G7.vt*1.85+(e.seed||0))*.21*(1-(g.drive||0));
   const twoHands=w?.grip==='two';
   const torsoTurn=.35*corner+.28*(pull?.look||0)+(shared?.twist||0)+(pause?.twist||0)+(shore?.twist||0)+(balance?.turn||0)+(brush?brush.side*brush.lift*(.22-.42*brush.sweep):0)+(door?.weight||0)*(door?.hand||1)*.21+wrist*.16+(w?.torso||0)+((twoHands ? .25 : 0)-swing*(twoHands ? .025 : .068+.04*(g.run||0))*(g.forward??1));
-  const coldIdle=!action && !pause && e===P && !winterColdActionBusy();
+  const coldIdle=!action && !pause && (e===P?!winterColdActionBusy():!!g.npcCold);
   const tuck=Math.max(shared?.tuck||0,shore?.tuck||0,coldIdle?(g.coldTuck||0):0);
-  const free=coldIdle && !w && S.weapon==='hands';
+  const free=coldIdle && !w && (e!==P || S.weapon==='hands');
   const rub=free?(g.coldRub||0):0,reach=free?(g.warmReach||0):0;
   const shoulder=(art.shoulder||8.4)+(pause?.spread||0), torsoWidth=(shoulder-1.05*tuck)/8.4;
   const hands=[];
@@ -7021,6 +7022,7 @@ function paintMotionHuman(target,e,opacity){
     if(landing)landingBoot(landing,foot,sign);
     if(balance)footingBoot(balance,foot,sign);
     if(personal)personalBoot(personal,foot,sign);
+    if(coldIdle && e!==P)coldStompBoot(g,foot,sign);
     if(door && sign===(door.hand||1)){foot[2]+=.95*door.weight;foot[1]+=2.6*door.weight;}
     if(ground){
       // The leading knee folds towards the hand; the rear boot braces the lift.
@@ -7068,7 +7070,7 @@ function paintMotionHuman(target,e,opacity){
         hx=lerp(hx,sign*1.55+.65*stroke,rub);hy=lerp(hy,12+sign*1.65*stroke,rub);
       }
       if(reach){
-        const across=Math.sin(e.ang-P.handFireAngle)*6;
+        const across=Math.sin(e.ang-e.handFireAngle)*6;
         hx=lerp(hx,across+sign*4.4,reach);hy=lerp(hy,15.1+.35*sign,reach);
       }
     }
@@ -10014,7 +10016,7 @@ function winterStormTick(dt){
   }else if(s.stage==='warning'&&S.min>=s.until){
     s.stage='front';s.until=S.min+30;winterBulletin('Фронт метели','Оставайтесь в укрытии.','weather');
   }else if(s.stage==='front'&&S.min>=s.until){
-    s.stage='calm';s.release=1;s.exposure=0;s.until=S.min+ri(720,1800);winterBulletin('Метель стихла','Можно выходить.','weather');
+    s.stage='calm';s.release=1;s.exposure=0;s.endedAt=S.min;s.until=S.min+ri(720,1800);winterBulletin('Метель стихла','Можно выходить.','weather');
     for(const e of ents){delete e.stormPlan;delete e.refugeRetry;delete e.blockedRefuge;}
   }
   const shelter=winterShelter(P),outside=!shelter;
@@ -13588,6 +13590,115 @@ function gestureHand(p,sign,x,y){
     return sign<0?[-4,10+6*Math.sin(Math.PI*p.travel)]:[x,y];
   }
   return sign>0 && p.weight?[lerp(x,p.x,p.weight),lerp(y,p.y,p.weight)]:[x,y];
+}
+
+// Жители замечают героя и погоду: короткие реплики над головой, без окна разговора.
+// Мороз меняет и позу: на улице люди ёжатся, растирают руки и переминаются,
+// у огня тянут к нему ладони.
+// Cooldowns are in game minutes (one real second each) per resident and kind of remark.
+const remarkTiming={gap:9,frost:-36,reach:4.5*T,cooldown:{armed:90,hurt:180,cold:180,trophy:900,weather:600}};
+const remarkMemory=new WeakMap();
+let remarkWait=4;
+// 0 at −36 °C and warmer, 1 at −46 °C and colder.
+function streetFrost(){return clamp((remarkTiming.frost-thermalTrackAt('street',S.min))/10,0,1);}
+function afterBlizzard(){
+  const s=S.flags.blizzard;
+  return s?.stage==='calm' && s.endedAt!=null && S.min-s.endedAt<90;
+}
+function remarkTown(e){
+  const town=settlementAt(e);
+  return town==='Рыбацкий посёлок'?'shore':town==='Разрушенная военная база'?'base':town==='Берёзки'||e.flatIndex!=null?'flat':'';
+}
+function remarkable(e){
+  return e!==P && e.alive && e.kind==='human' && e.fac==='loner' && !e.gunrunner && !e.captive && !e.wounded &&
+    !e.tgt && !e.disturbance && !e.carePatient && !e.careTeam && !e.alarmReply && !hostile(e,P) &&
+    !/Сплю|Отдыхаю у себя/.test(e.activity||'') && residentScene?.a!==e && residentScene?.b!==e;
+}
+function remarkSeen(e){
+  return dE(e,P)<remarkTiming.reach && winterFloor(e.x,e.y)===winterFloor(P.x,P.y) && los(e.x,e.y,P.x,P.y);
+}
+const trophyLines={
+  deerHide:['Добрая шкура. Выделать бы, пока не задубела.','Ух ты, оленья шкура! Можно потрогать?'],
+  wolfHide:['Волка взял? Одним меньше у дороги.','Это волк? Настоящий? Не страшно было?'],
+  antler:['Рога хорошие. Из таких ручки для ножей режут.','Рога! Можно я один подержу?']
+};
+function remarkFor(e,armed){
+  const child=e.shoreChild,guard=winterPost(e),town=remarkTown(e),outside=!winterFloor(e.x,e.y);
+  if(armed)return ['armed',child?'Ой… Это настоящее? Мама говорит, на людей так нельзя.':
+    guard?'Оружие опусти. Здесь свои.':'Ты бы убрал '+(S.weapon==='w_toz34'?'ружьё':'пистолет')+'. Тут люди ходят, дети.'];
+  if(S.bleed>0 || P.hp<45){
+    if(child)return ['hurt','Тебе больно? Позвать взрослых?'];
+    if(S.bleed>0)return ['hurt','У тебя кровь течёт! Перевяжись, пока на ногах.'];
+    return ['hurt',town==='flat'?'Ты еле стоишь. Тётя Тамара на первом этаже, у неё бинты и аптечки.':
+      town==='shore'?'Тебя потрепали. Зайди к Якову, у него бинты есть.':
+      town==='base'?'Ты ранен. Иди к Лиде, она медик, подлатает.':'Тебе бы перевязаться.'];
+  }
+  if((S.flags.warmth??100)<35){
+    const fire=town==='flat'?FIRE:town==='shore'?shoreFire:null,lit=fire && fireLit(fire);
+    return ['cold',child?'У тебя нос белый! Иди к огню скорее.':
+      town==='flat'?(lit?'Да ты замёрз совсем. Иди к костру у подъезда, погрейся.':'Замёрз? Заходи в подъезд, там хоть ветра нет.'):
+      town==='shore'?(lit?'Синий весь! Вон костёр на берегу, иди грейся.':'Замёрз? Заходи в дом, печку растопим.'):
+      town==='base'?'Замёрз? В казарме печка, заходи.':'Ты весь белый. Тебе бы к огню.'];
+  }
+  for(const id of ['wolfHide','deerHide','antler'])if(cnt(id))return ['trophy:'+id,trophyLines[id][child?1:0]];
+  if(outside && afterBlizzard())return ['weather',child?'Сколько намело! Можно горку построить.':'Намело-то как. До обеда откапываться.'];
+  if(outside && streetFrost()>.55)return ['weather',child?'У меня ресницы слиплись!':
+    ['Ну и мороз. Ресницы слипаются.','Минус сорок, не меньше. Долго тут не настоишься.','Пальцы не гнутся. Скорей бы к огню.'][e.id%3]];
+  return null;
+}
+function tickResidentRemarks(dt){
+  if(!P.alive || panel || S.flags.blizzard?.stage!=='calm')return;
+  // With a wolf or an attacker about, a drawn gun is no cause for remarks.
+  const armed=isGun(S.weapon) && !ents.some(o=>o.alive && o!==P && hostile(o,P) && dE(o,P)<16*T);
+  remarkWait-=dt;
+  let best=null,gap=Infinity;
+  for(const e of ents){
+    if(!remarkable(e) || !remarkSeen(e))continue;
+    // A drawn gun stops the people nearby: they turn and watch until it is lowered.
+    // Guards carry guns themselves and keep to their duty.
+    if(armed && !e.service && !winterPost(e) && dE(e,P)<3.2*T)e.talkUntil=Math.max(e.talkUntil||0,S.min+.05);
+    if(remarkWait>0)continue;
+    const remark=remarkFor(e,armed);if(!remark)continue;
+    const memory=remarkMemory.get(e)||{},kind=remark[0];
+    const wait=remarkTiming.cooldown[kind.split(':')[0]];
+    if(S.min<(memory[kind]??-Infinity)+wait)continue;
+    const d=dE(e,P);if(d<gap){gap=d;best={e,remark,memory};}
+  }
+  if(!best)return;
+  const {e,remark:[kind,text],memory}=best;
+  memory[kind]=S.min;remarkMemory.set(e,memory);
+  sayLine(e,text);remarkWait=remarkTiming.gap;
+  if(!e.service && !winterPost(e))e.talkUntil=Math.max(e.talkUntil||0,S.min+.06);
+}
+// Resident body language in the cold. The player has its own rules in actor-motion.js.
+function updateResidentColdPose(e,g,dt,moving){
+  const outside=!winterFloor(e.x,e.y);
+  const working=['mendNet','oar','net','sweep','play'].includes(e.shoreAction) || e.sit || e.tgt || e.carePatient;
+  let fire=null;
+  for(const f of WORLD_FIRES)if(fireLit(f) && dE(e,f)<70 && winterFloor(f.x,f.y)===winterFloor(e.x,e.y) &&
+    Math.cos(Math.atan2(f.y-e.y,f.x-e.x)-e.ang)>.72){fire=f;break;}
+  e.handFireAngle=fire?Math.atan2(fire.y-e.y,fire.x-e.x):null;
+  const busy=moving || working || !outside;
+  const frost=outside?streetFrost():0;
+  g.npcCold=!busy;
+  g.coldTuck=lerp(g.coldTuck||0,busy?0:fire?.25:.15+.85*frost,1-Math.exp(-dt*(busy?14:3)));
+  const mode=busy?'':fire?'fire':frost>.35?'rub':'';
+  if(mode!==g.coldMode){g.coldMode=mode;g.coldIdleTime=0;}
+  g.coldIdleTime=mode?(g.coldIdleTime||0)+dt:0;
+  const t=g.coldIdleTime%(mode==='fire'?7:9);
+  const hold=clamp((t-.45)/.52,0,1)*clamp(((mode==='fire'?3.45:2.4)-t)/.55,0,1);
+  const blend=hold*hold*(3-2*hold);
+  g.coldRub=mode==='rub'?blend:0;
+  g.warmReach=mode==='fire'?blend:0;
+  // Between rubs the feet take over: a slow shuffle from boot to boot.
+  const stomp=mode==='rub'?(1-blend)*clamp((frost-.35)/.3,0,1):0;
+  g.coldStomp=lerp(g.coldStomp||0,stomp,1-Math.exp(-dt*4));
+}
+function coldStompBoot(g,foot,sign){
+  if(!(g.coldStomp>.02))return;
+  const phase=(g.coldIdleTime*1.7)%2,lifted=phase<1?-1:1;
+  if(sign!==lifted)return;
+  foot[2]+=g.coldStomp*1.25*Math.sin(Math.PI*(phase%1));
 }
 
 const winterPeople=[
@@ -18586,6 +18697,16 @@ const shoreJobs={
   ],
   shorePost:[[382.8,108.5,4,'watch']]
 };
+// Severe frost shortens outdoor work and lengthens the time at the fire and at home.
+// The watch keeps its rounds.
+function frostShift(act,e){
+  const frost=streetFrost();
+  if(act==='sweep' && shoreJobs[e.sid] && S.flags.shoreJobs?.[e.sid]?.afterStorm)return 3;
+  if(act==='warm')return 1+2*frost;
+  if(act==='home')return 1+3*frost;
+  if(['mendNet','oar','net','sweep','play'].includes(act))return 1-.5*frost;
+  return 1;
+}
 const shoreHours={netmaker:[7.5,17.5],boatwright:[8,18],fisher:[7,18],housekeeper:[7.2,18.65],anya:[8,18.1],mitya:[8.15,18.32]};
 function shoreRoutine(e,dt){
   if(e.shoreChild && followTracks(e,dt))return;
@@ -18606,6 +18727,10 @@ function shoreRoutine(e,dt){
   }
   job.started=true;
   if(!awake && job.stop!==0){job.stop=0;job.until=0;delete job.remaining;}
+  // After a blizzard Vera starts the day by clearing the drifts at the doors.
+  if(e.sid==='housekeeper' && awake && afterBlizzard() && job.cleared!==S.flags.blizzard.endedAt){
+    job.cleared=S.flags.blizzard.endedAt;job.stop=stops.findIndex(s=>s[3]==='sweep');job.until=0;delete job.remaining;job.afterStorm=true;
+  }
   const [x,y,delay=0,act]=stops[job.stop];
   if(e.sid==='fisher'){
     const sheltered=winterFloor(e.x,e.y) || fireLit(shoreFire) && dE(e,shoreFire)<58;
@@ -18634,9 +18759,10 @@ function shoreRoutine(e,dt){
     e.ang+=angD(e.ang,heading)*Math.min(1,dt*4);
   }
   if(!awake){job.until=0;return;}
-  if(!job.until){job.until=S.min+(job.remaining??delay);delete job.remaining;}
+  if(!job.until){job.until=S.min+(job.remaining??delay*frostShift(act,e));delete job.remaining;}
   if(S.min<job.until && !(act==='net' && job.chill>=.82))return;
   setCampSeat(e,false);e.shoreAction=null;job.until=0;
+  if(act!=='sweep')delete job.afterStorm;
   job.stop=(job.stop+1)%stops.length;
   if(e.sid==='fisher' && !job.stop){
     // Arrive home first, then start the next existing fishing trip through the doorway.
@@ -22095,7 +22221,7 @@ function flatPost(day,storm,live=false){
     }
     if(S.min<q.exchange.at+1.4)return;
   }
-  q.post=day.outer;q.warmShift={pair:old,until:S.min+12};delete q.exchange;
+  q.post=day.outer;q.warmShift={pair:old,until:S.min+12+18*streetFrost()};delete q.exchange;
 }
 function flatDestination(e){
   const id=e.sid,i=e.flatIndex,d=flatDay(),q=S.flags.flatStory;
@@ -22123,6 +22249,8 @@ function flatDestination(e){
     return [2+pair%2,3.1+pair*5,7.8+side,'Сплю после смены.',1];
   }
   if(!d.light)return [i<13?2+i%2:(id==='anton'||id==='denis'?2:3),3.35+(i%3)*5,7.65+(i%2)*1.25,'Отдыхаю у себя.',1];
+  // After a blizzard Galina sweeps the drift off the porch before her usual chores.
+  if(id==='galina' && afterBlizzard())return [0,419.25,291.55,'Сметаю снег у подъезда после метели.'];
   if(i<13)return flatChores[i-9][Math.min(4,Math.floor((d.h-d.dawn)/(d.dusk-d.dawn)*5))];
   const child=i-13,garage=child<2,second=garage===d.morning;
   const acts=d.morning?['Катаю деревянную машинку.','Выкладываю дорогу из шнурков.','Играем в шашки у окна.','Это крышки вместо шашек.']:
@@ -25516,7 +25644,7 @@ function winterWeather(dt,runDistance=0){
       if(mihalych && dE(mihalych,P)<80)flatTalk(mihalych);
     }
   }
-  tickResidentScenes(dt);tickDailyMotion(dt);tickPersonalMotion(dt);tickShoreMotion(dt);tickRoadMotion(dt);
+  tickResidentScenes(dt);tickResidentRemarks(dt);tickDailyMotion(dt);tickPersonalMotion(dt);tickShoreMotion(dt);tickRoadMotion(dt);
   tickLoosePowder(dt);tickBranchSnow(dt);
   if(P.alive)winterHeatTick(dt,r,runDistance);else coldPuffs.length=0;
   tickHeroPause(dt,runDistance);
