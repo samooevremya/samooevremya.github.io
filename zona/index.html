@@ -1929,6 +1929,38 @@ body.berezki #cancel-fire-site{
   #ov.winter-kit #pbody .dlg-pair .dlg-main {grid-template-rows:minmax(0,1.24fr) minmax(0,1fr)}
 }
 
+/* Обучение Михалыча: мел, бумага и рамка окна разговора поверх настоящего интерфейса. */
+.field-guide{position:fixed;inset:0;z-index:60;pointer-events:none}
+.field-guide svg{position:absolute;inset:0}
+.field-guide .guide-dim{fill:#071015;fill-opacity:.6}
+.field-guide .guide-chalk{stroke:#ece6d6;stroke-opacity:.93;stroke-width:2.6}
+.field-guide .guide-chalk-shade{stroke:#0a1418;stroke-opacity:.55;stroke-width:5}
+.field-guide .guide-tag{position:absolute;padding:8px 15px 9px 13px;color:#172020;white-space:nowrap;isolation:isolate;transform:rotate(-1.6deg);
+  font:700 17px/1.05 "Arial Narrow","Roboto Condensed",Arial,sans-serif;letter-spacing:.02em;filter:drop-shadow(0 2px 3px #0b1216b0)}
+.field-guide .guide-tag::before{content:"";position:absolute;z-index:-1;inset:0;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='60'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' seed='7'/%3E%3CfeColorMatrix values='0 0 0 0 .35 0 0 0 0 .33 0 0 0 0 .28 0 0 0 .22 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"),linear-gradient(105deg,#dedcd0,#cfcdbd);
+  clip-path:polygon(1.4% 5%,23% 3%,48% 6%,72% 1%,99.5% 4%,98.2% 30%,99.1% 33%,97.8% 60%,98.5% 62%,97.2% 92%,76% 96%,62% 93%,40% 99%,19% 95%,0 98%,1.6% 63%,.8% 58%,1.7% 39%,.7% 37%)}
+.field-guide .guide-tag span{display:block}
+.field-guide .guide-tag small{display:block;margin-top:3px;font:500 12px/1.1 mz-plex-sans,sans-serif;letter-spacing:.03em;color:#2f3935}
+.field-guide .guide-tag small:empty{display:none}
+.field-guide .guide-say{position:absolute;left:calc(14px + env(safe-area-inset-left));bottom:12px;width:min(440px,calc(100vw - 28px));display:flex;gap:12px;box-sizing:border-box;
+  padding:10px 12px 11px;background:#18252bf2;border:2px solid #47565d;border-radius:5px;color:#e1e1d7;box-shadow:0 8px 26px #05090cb0}
+.field-guide .guide-say.top{left:auto;right:calc(14px + env(safe-area-inset-right));bottom:auto;top:62px;width:min(360px,calc(100vw - 28px))}
+.field-guide .guide-say canvas{width:66px;height:66px;flex:none;border:1px solid #47565d;filter:grayscale(1) contrast(1.05)}
+.field-guide .guide-say b{margin:0 0 3px;font:600 18px/1.1 mz-spectral,Georgia,serif}
+.field-guide .guide-say p{margin:0;font:400 15px/1.3 mz-rubik,sans-serif}
+.field-guide .guide-say i{display:flex;align-items:center;gap:7px;margin-top:7px;font:500 13px/1.2 mz-rubik,sans-serif;font-style:normal;color:#b3c0c2}
+.field-guide .guide-say i::before{content:"";width:7px;height:7px;flex:none;border-radius:50%;background:#e4b574;box-shadow:0 0 6px #e4b574a0}
+.field-guide .guide-skip{position:absolute;left:calc(14px + env(safe-area-inset-left));top:12px;min-height:44px;padding:0 14px;pointer-events:auto;cursor:pointer;
+  background:#243139e6;border:1px solid #47565d;border-radius:2px;color:#e1e1d7;font:400 14px/1 mz-rubik,sans-serif}
+.field-guide .guide-say b{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.field-guide .guide-step{color:#b3c0c2;font:500 12px/1 mz-plex-sans,sans-serif;letter-spacing:.14em}
+.field-guide.quiet .guide-say{width:min(360px,calc(100vw - 28px))}
+@media (max-height:380px){
+  .field-guide .guide-say p{font-size:14px}
+  .field-guide .guide-say canvas{width:54px;height:54px}
+}
+
 </style>
 <script>(() => {
   const views = ['window', 'platform', 'bridge'];
@@ -25030,15 +25062,16 @@ const flatScript={
     ["npc", "Скажи, а пейджером и «Инеем» пользоваться помнишь как?"]
   ],
   wakeShort:[
-    ["me", "Вроде помню. Думаю, разберусь."],
+    ["me", "Помню. Разберусь сам."],
     ["npc", "Ну и славно, Скиталец."],
     ["sys", "Михалыч резко замолкает и смотрит на часы."],
     ["npc", "Ох, заболтался я с тобой, Скиталец. Вставай потихоньку и поднимайся на третий этаж к Аркадию Степановичу. Он у нас за главного. Просил направить тебя к нему в кабинет, как очнёшься."]
   ],
   wakeHelp:[
-    ["me", "И этого не помню… Покажешь?"],
-    ["npc", "Конечно. Глянь на левую руку. Видишь «Иней»? Он показывает температуру воздуха и сколько у тебя осталось тепла. Следи за стрелкой. Пошла вниз — пора искать, где согреться."],
-    ["npc", "А в пейджере найдёшь карту местности, журнал и сведения о наградах. Есть место и для своих записей. Хоть счёт убитым веди, хоть что взбредёт в голову."],
+    ["me", "Не помню… Покажешь, как ими пользоваться?"],
+    ["npc", "Конечно. Гляди сюда, сейчас всё покажу."],
+    ["me", "Показывай.", "guide"],
+    ["npc", "Вот и разобрался. Главное — следи за стрелкой, Вить. Мороз шуток не любит."],
     ["me", "Теперь понял. Спасибо, Михалыч."],
     ["sys", "Михалыч резко замолкает и смотрит на часы."],
     ["npc", "Ох, заболтался я с тобой, Скиталец. Вставай потихоньку и поднимайся на третий этаж к Аркадию Степановичу. Он у нас за главного. Просил направить тебя к нему в кабинет, как очнёшься."]
@@ -25198,6 +25231,15 @@ function flatExchange(e,key,finish){
     const reply=script[next]?.[1];
     return [{t:reply||'Завершить разговор',fn:()=>{
       if(q.stage!==stage)return;
+      if(script[next]?.[2]==='guide'){
+        // Михалыч показывает «Иней» и пейджер на настоящем интерфейсе, потом договаривает.
+        q.dialogKey=key;q.line=next;save(true);panel.requiredIntro=false;closePanel();
+        startFieldGuide(wakeGuideSteps(),()=>{
+          const seen=S.flags.guideSeen||={};seen.inei=seen.pager=1;
+          q.dialogKey=key;q.line=next+1;save(true);flatExchange(e,key,finish);
+        });
+        return;
+      }
       if(reply && next+1<script.length){q.dialogKey=key;q.line=next+1;save(true);flatExchange(e,key,finish);}
       else{delete q.dialogKey;delete q.line;panel.requiredIntro=false;closePanel();finish();}
     }}];
@@ -25871,6 +25913,166 @@ function tickBench(dt){
   return true;
 }
 
+// Михалыч показывает «Иней» и пейджер на настоящем интерфейсе: кнопку обводит
+// мелом, подпись лежит рядом на полоске бумаги, а шаг ждёт действия игрока.
+// Обводка ищет кнопку на экране, поэтому сдвинутая раскладка ей не мешает.
+const fieldGuide={steps:null,i:0,t:0,done:null,root:null,shape:'',note:null};
+const guideSay=(touch,keys)=>IN.touch?touch:keys;
+function ineiRaised(){return $('b-inei')?.getAttribute('aria-pressed')==='true';}
+function pagerTabs(){
+  return [...document.querySelectorAll('#ov button')].filter(b=>/^(Карта|Журнал|Награды|Данные)$/.test(b.textContent.trim()));
+}
+function wakeGuideSteps(){
+  return [
+    {say:'Глянь на левую руку. Вот он, «Иней». Зажми-ка и держи, не отпускай.',
+      hint:guideSay('Удерживай кнопку «Иней»','Удерживай F'),
+      marks:[{el:()=>$('b-inei'),tag:'«Иней»',sub:guideSay('зажми и держи','держи F')}],
+      ready:()=>ineiRaised()},
+    {say:'В окошке — сколько градусов вокруг. Стрелка — твоё тепло. Пошла вниз — ищи, где согреться: костёр, печку, подъезд.',
+      hint:'Отпусти, когда прочитаешь',at:'top',
+      marks:[{el:()=>document.querySelector('.inei-air'),tag:'Воздух',sub:'градусы вокруг',pad:5},
+        {el:()=>document.querySelector('.inei-needle'),tag:'Твоё тепло',sub:'ниже — холоднее',pad:9}],
+      ready:s=>s.t>1.6 && !ineiRaised(),lost:()=>false},
+    {say:'А это пейджер. Там карта, журнал заданий и награды. Открой.',
+      hint:guideSay('Нажми кнопку «Пейджер»','Нажми M'),
+      marks:[{el:()=>$('t-pda'),tag:'Пейджер',sub:guideSay('нажми','клавиша M')}],
+      ready:()=>panel?.kind==='pda'},
+    {say:'Карта — где ты и куда идти. Журнал — что поручили. Награды — кто сколько обещал. В «Данных» пиши что хочешь.',
+      hint:'Закрой пейджер, когда посмотришь',at:'top',
+      marks:[{el:pagerTabs,tag:'Вкладки',sub:'нажимай по очереди',pad:3}],
+      ready:s=>s.t>1 && panel?.kind!=='pda'}
+  ];
+}
+// Подсказки по месту для того, кто ответил «разберусь сам».
+const fieldHints={
+  inei:()=>({say:'«Иней» на левой руке: зажми — увидишь мороз и запас тепла.',
+    hint:guideSay('Удерживай кнопку «Иней»','Удерживай F'),
+    marks:[{el:()=>$('b-inei'),tag:'«Иней»',sub:guideSay('зажми и держи','держи F')}],ready:()=>ineiRaised()}),
+  pager:()=>({say:'Новое поручение записано в пейджер. Там же карта с меткой.',
+    hint:guideSay('Нажми кнопку «Пейджер»','Нажми M'),
+    marks:[{el:()=>$('t-pda'),tag:'Пейджер',sub:guideSay('нажми','клавиша M')}],ready:()=>panel?.kind==='pda'})
+};
+function startFieldGuide(steps,done=()=>{},quiet=false){
+  endFieldGuide(false);
+  Object.assign(fieldGuide,{steps,i:0,t:0,done,quiet,shape:''});
+  fieldGuide.root=el('div','field-guide');fieldGuide.root.setAttribute('aria-live','polite');
+  document.body.append(fieldGuide.root);
+  drawFieldGuide();
+  // Свой цикл: шаг с пейджером идёт, пока окно открыто и мир стоит.
+  let last=performance.now();
+  const loop=now=>{if(fieldGuide.steps!==steps)return;tickFieldGuide(Math.min(.1,(now-last)/1000));last=now;requestAnimationFrame(loop);};
+  requestAnimationFrame(loop);
+}
+function fieldGuideActive(){return !!fieldGuide.steps;}
+function endFieldGuide(finished=true){
+  const done=fieldGuide.done;
+  fieldGuide.root?.remove();
+  Object.assign(fieldGuide,{steps:null,root:null,done:null,shape:''});
+  if(finished)done?.();
+}
+function tickFieldGuide(dt){
+  const g=fieldGuide;
+  if(!g.steps)return;
+  const step=g.steps[g.i];g.t+=dt;
+  if(g.quiet && g.t>9){endFieldGuide();return;}
+  if(step.ready({t:g.t})){
+    g.i++;g.t=0;g.shape='';
+    if(g.i>=g.steps.length){endFieldGuide();return;}
+  }
+  drawFieldGuide();
+}
+function tickFieldHints(){
+  const q=S.flags.flatStory;
+  if(!q || q.wakeBranch!=='wakeShort' || panel || !P.alive || title.open)return;
+  const seen=S.flags.guideSeen||={};
+  if(!seen.inei && !winterFloor(P.x,P.y) && (S.flags.warmth??100)<92){seen.inei=1;startFieldGuide([fieldHints.inei()],()=>{},true);return;}
+  if(!seen.pager && q.stage==='tamara'){seen.pager=1;startFieldGuide([fieldHints.pager()],()=>{},true);}
+}
+function guideRects(mark){
+  const found=mark.el(),list=(Array.isArray(found)?found:[found]).filter(e=>e?.isConnected && e.getClientRects().length);
+  const rs=list.map(e=>e.getBoundingClientRect()).filter(r=>r.width>2 && r.height>2);
+  if(!rs.length)return null;
+  const x=Math.min(...rs.map(r=>r.left)),y=Math.min(...rs.map(r=>r.top));
+  return {x,y,w:Math.max(...rs.map(r=>r.right))-x,h:Math.max(...rs.map(r=>r.bottom))-y};
+}
+// Обводка от руки: неровный эллипс с заходом за начало штриха.
+function chalkLoop(cx,cy,rx,ry,seed){
+  let d='';
+  for(let k=0;k<=34;k++){
+    const a=-2.2+seed+(Math.PI*2+.55)*k/34,j=1+.045*Math.sin(k*1.7+seed*3)+.03*Math.sin(k*.6+seed);
+    d+=(k?'L':'M')+(cx+Math.cos(a)*rx*j*(1+.04*k/34)).toFixed(1)+' '+(cy+Math.sin(a)*ry*j*(1+.05*k/34)).toFixed(1);
+  }
+  return d;
+}
+function chalkArrow(ax,ay,cx,cy,rx,ry,bend){
+  const ang=Math.atan2(cy-ay,cx-ax),ex=cx-Math.cos(ang)*(rx+6),ey=cy-Math.sin(ang)*(ry+6);
+  const mx=(ax+ex)/2+Math.sin(ang)*bend,my=(ay+ey)/2-Math.cos(ang)*bend,ha=Math.atan2(ey-my,ex-mx),hl=10;
+  const f=v=>v.toFixed(1);
+  return `M${f(ax)} ${f(ay)}Q${f(mx)} ${f(my)} ${f(ex)} ${f(ey)}`+
+    `M${f(ex-Math.cos(ha-.45)*hl)} ${f(ey-Math.sin(ha-.45)*hl)}L${f(ex)} ${f(ey)}L${f(ex-Math.cos(ha+.5)*hl)} ${f(ey-Math.sin(ha+.5)*hl)}`;
+}
+function drawFieldGuide(){
+  const g=fieldGuide,step=g.steps?.[g.i];
+  if(!step || !g.root)return;
+  const W=innerWidth,H=innerHeight;
+  const rects=step.marks.map(guideRects);
+  const shape=g.i+'|'+W+'x'+H+'|'+rects.map(r=>r?[r.x,r.y,r.w,r.h].map(Math.round).join(','):'-').join(';');
+  if(shape===g.shape)return;
+  g.shape=shape;
+  const root=g.root;root.replaceChildren();root.classList.toggle('quiet',!!g.quiet);root.classList.toggle('over-panel',!!panel);
+  // Реплика: внизу слева, наверху, если внизу лежит то, что показываем.
+  const say=el('div','guide-say'+(step.at==='top'?' top':''));
+  const face=winterPortrait({sid:'mihalych',name:'Михалыч'});
+  const body=el('div');
+  const who=el('b','',g.quiet?'Подсказка':'Михалыч');
+  if(!g.quiet && g.steps.length>1)who.append(el('small','guide-step',(g.i+1)+' / '+g.steps.length));
+  body.append(who,el('p','',step.say),el('i','',step.hint));
+  if(!g.quiet)say.append(face);
+  say.append(body);
+  if(!g.quiet){
+    const skip=el('button','guide-skip','Пропустить обучение');skip.type='button';
+    skip.onclick=e=>{e.stopPropagation();endFieldGuide();};
+    root.append(skip);
+  }
+  root.append(say);
+  const tags=[];
+  for(const [n,mark] of step.marks.entries()){
+    const r=rects[n];if(!r || !mark.tag)continue;
+    const tag=el('div','guide-tag');tag.append(el('span','',mark.tag),el('small','',mark.sub||''));
+    root.append(tag);tags.push({tag,r,mark});
+  }
+  const sayBox=say.getBoundingClientRect(),taken=[sayBox];
+  let holes='',marks='';
+  for(const [n,{tag,r,mark}] of tags.entries()){
+    const pad=mark.pad??10,cx=r.x+r.w/2,cy=r.y+r.h/2,rx=r.w/2+pad,ry=r.h/2+pad;
+    holes+=`<ellipse cx="${cx}" cy="${cy}" rx="${rx*1.35}" ry="${ry*1.35}"/>`;
+    marks+=`<path d="${chalkLoop(cx,cy,rx,ry,n*1.3+g.i)}"/>`;
+    // Подпись ставим туда, где есть место: слева, справа, ниже или выше.
+    const tw=tag.offsetWidth,th=tag.offsetHeight,gap=34;
+    const spots=[[cx-rx-gap-tw,cy-th/2-th*.6],[cx+rx+gap,cy-th/2-th*.6],[cx-tw*.65,cy+ry+gap*.7],[cx-tw*.65,cy-ry-gap*.7-th]];
+    const fits=([x,y])=>x>=8 && y>=8 && x+tw<=W-8 && y+th<=H-8 &&
+      !taken.some(b=>x<b.right+6 && x+tw>b.left-6 && y<b.bottom+6 && y+th>b.top-6) &&
+      !rects.some(o=>o && x<o.x+o.w+4 && x+tw>o.x-4 && y<o.y+o.h+4 && y+th>o.y-4);
+    // Тесно со всех сторон: берём место, где подпись меньше всего что-то закрывает, и прижимаем к экрану.
+    const cover=([x,y])=>taken.reduce((a,b)=>a+Math.max(0,Math.min(x+tw,b.right)-Math.max(x,b.left))*Math.max(0,Math.min(y+th,b.bottom)-Math.max(y,b.top)),0);
+    let [x,y]=spots.find(fits)||spots.map(p=>[clamp(p[0],8,W-tw-8),clamp(p[1],8,H-th-8)]).sort((a,b)=>cover(a)-cover(b))[0];
+    tag.style.left=x+'px';tag.style.top=y+'px';
+    taken.push({left:x,top:y,right:x+tw,bottom:y+th});
+    const ax=clamp(cx,x+10,x+tw-10),ay=clamp(cy,y+6,y+th-6);
+    const fromX=ax===cx?ax:(cx<x?x-4:x+tw+4),fromY=ax===cx?(cy<y?y-4:y+th+4):ay;
+    marks+=`<path d="${chalkArrow(fromX,fromY,cx,cy,rx,ry,(n%2?-1:1)*14)}"/>`;
+  }
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('width',W);svg.setAttribute('height',H);
+  svg.innerHTML=`<defs><filter id="guide-soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="16"/></filter>
+    <filter id="guide-chalk"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="4"/><feDisplacementMap in="SourceGraphic" scale="2.6"/><feGaussianBlur stdDeviation=".35"/></filter>
+    <mask id="guide-light"><rect width="100%" height="100%" fill="#fff"/><g filter="url(#guide-soft)" fill="#000">${holes}</g></mask></defs>
+    ${g.quiet?'':'<rect class="guide-dim" width="100%" height="100%" mask="url(#guide-light)"/>'}
+    <g filter="url(#guide-chalk)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <g class="guide-chalk-shade" transform="translate(0 1.5)">${marks}</g><g class="guide-chalk">${marks}</g></g>`;
+  root.prepend(svg);
+}
+
 // The winter district plugs into the shared engine: movement, combat, roofs, HUD and inventory.
 // Upper storeys occupy enclosed map cells. A save position therefore identifies its floor.
 const district = {
@@ -26209,11 +26411,12 @@ function winterWeather(dt,runDistance=0){
     flatPost(flatDay(),S.flags.blizzard.stage!=='calm',true);
     const q=S.flags.flatStory;
     tickRelayEncounter(q,dt);
-    if(q.stage==='wake' && !S.flags.winterWanted?.['Берёзки'] && !panel && P.alive){
+    if(q.stage==='wake' && !S.flags.winterWanted?.['Берёзки'] && !panel && P.alive && !fieldGuideActive()){
       const mihalych=byS('mihalych');
       if(mihalych && dE(mihalych,P)<80)flatTalk(mihalych);
     }
   }
+  if(!fieldGuideActive())tickFieldHints();
   tickResidentScenes(dt);tickResidentRemarks(dt);tickDailyMotion(dt);tickPersonalMotion(dt);tickShoreMotion(dt);tickRoadMotion(dt);
   tickLoosePowder(dt);tickBranchSnow(dt);
   if(P.alive)winterHeatTick(dt,r,runDistance);else coldPuffs.length=0;
