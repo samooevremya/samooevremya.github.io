@@ -2837,7 +2837,7 @@ function mutantTarget(e,dt,sightRange,chaseRange){
     if(best){
       if(e.kind==='dog'){
         for(const mate of ents)if(mate!==e&&mate.alive&&mate.kind==='dog'&&mate.pack===e.pack&&
-            (!mate.tgt||mate.tgt===best)&&!mate.returning&&dE(e,mate)<220){
+            (!mate.tgt||mate.tgt===best)&&!mate.returning&&!(mate.woundedUntil>S.min)&&dE(e,mate)<220){
           mate.tgt=best;mate.trail={x:best.x,y:best.y};mate.scentTime=4;
         }
       }
@@ -3468,6 +3468,7 @@ function hurt(e, dmg, src, ang, shot, meleeHit=false) {
     }
   }
   if(src===P && e.gunrunner && e.alive && dmg>0 && !e.fleeing)rememberAttacker(e);
+  if(src===P && e.stranger && e.alive && dmg>0)strangerAttacked(e);
   if(e.protectedResident)return;
   if (!e.alive || e.sid === 'sid' || (e.sid==='fox' && src===P)) return;
   if (src === P) e.hitByP = 1;
@@ -3498,6 +3499,7 @@ function kill(e, src,loud=false,attackWitnesses) {
   if (e.protectedResident || e.sid === 'sid') return;
   // Only the hero can end the arms dealer's rounds; wolves and frost only drive him off.
   if(e.gunrunner && src!==P){e.hp=Math.max(e.hp,1);if(!e.fleeing)startGunrunnerLeave(e,false);return;}
+  if(e.stranger && src!==P){e.hp=Math.max(e.hp,1);if(!e.leaving)strangerLeave(e,true);return;}
   e.alive = 0; e.hp = 0;
   if (e === P) { deathT = 1.6; play('hurt'); return; }
   if(e.wildId)fallenWild(e);
@@ -3508,6 +3510,7 @@ function kill(e, src,loud=false,attackWitnesses) {
   if (decals.length > 140) decals.shift();
   if(e.gunrunner)gunrunnerFalls(e);
   const body=dropBody(e,!!witnesses?.length,src==='blizzard'||src==='cold');
+  if(e.stranger)strangerFalls(e,body);
   const byPlayer = src === P;
   if (byPlayer) {
     if (e.kind !== 'human') S.stats.kM++; else S.stats.kS++;
@@ -3914,17 +3917,27 @@ function idleHuman(e, dt) {
 }
 function aiDog(e, dt) {
   e.cool -= dt; e.think -= dt; e.barkT -= dt;
-  const t=mutantTarget(e,dt,night()?320:280,520);
+  const winterWolf=e.species==='wolf';
+  if(winterWolf)wolfHeal(e);
+  const t=winterWolf && wolfWounded(e)?null:mutantTarget(e,dt,winterWolf?wolfSight():night()?320:280,520);
   if (t) {
-    const winterWolf=e.species==='wolf';
     if(!winterWolf && e.barkT<=0){e.barkT=rnd(2,5);play(dE(e,t)<105?'growl':'dog',e.x,e.y);}
     if(winterWolf && e.watchId!==t.id)e.barkT=0;
     const want=Math.atan2(e.trail.y-e.y,e.trail.x-e.x);
     e.ang+=angD(e.ang,want)*Math.min(1,dt*9);
     if(e.species==='wolf' && watchWolfTarget(e,t,dt))return;
-    if (e.hp < e.maxhp * 0.35 && !e.fled) { e.fleeT = 2; e.fled = 1; }
+    if(winterWolf && wolfShouldRetreat(e)){wolfRetreat(e);return;}
+    if (!winterWolf && e.hp < e.maxhp * 0.35 && !e.fled) { e.fleeT = 2; e.fled = 1; }
     if(e.fleeT>0){e.fleeT-=dt;goTo(e,e.home.x,e.home.y,170,dt);return;}
     if(winterWolf)e.pursuingPlayer=t===P;
+    const fear=winterWolf && wolfFear(e,t);
+    if(fear && fear.push>-.8*T){
+      const round=fear.kind==='light' && wolfFlankPoint(e,t,fear.r);
+      if(round)goTo(e,round.x,round.y,96,dt);else wolfHoldBack(e,t,fear,dt);
+      return;
+    }
+    if(fear?.kind==='fire' && dE(t,fear)<fear.r+T){if(wolfWaitOut(e,dt))return;}
+    else if(winterWolf)e.heldBack=Math.max(0,(e.heldBack||0)-dt*.5);
     const reach=e.r+t.r+4;
     if(winterWolf && e.barkT<=0 && dE(e,t)<135){
       wolfGrowl(e,dE(e,t)<reach+26);
@@ -3938,7 +3951,9 @@ function aiDog(e, dt) {
         speed=Math.min(172,(e.pursuitSpeed||45)+460*dt,Math.max(58,finalSpeed));
         e.pursuitSpeed=speed;
       }
-      mutantApproach(e,e.trail,speed,dt);
+      const flank=winterWolf && wolfFlankPoint(e,t);
+      if(flank)goTo(e,flank.x,flank.y,speed,dt);
+      else mutantApproach(e,e.trail,speed,dt);
     }
     else if (e.cool <= 0) {
       e.cool = rnd(0.7, 1.1);
@@ -3949,7 +3964,8 @@ function aiDog(e, dt) {
     return;
   }
   if(e.species==='wolf'){
-    e.watchId=null;e.wolfWatch=0;e.pursuitSpeed=0;
+    e.watchId=null;e.wolfWatch=0;e.pursuitSpeed=0;e.heldBack=0;
+    if(!wolfWounded(e) && wolfCarrion(e,dt))return;
     if(!e.returning && dE(e,e.home)<120 && wildForage(e,dt))return;
   }
   roamDen(e,dt,55);
@@ -4228,6 +4244,7 @@ function update(dt) {
   for (const e of ents) {
     if (!e.alive || e === P) continue;
     if(e.gunrunner){gunrunnerAI(e,dt);continue;}
+    if(e.stranger){strangerAI(e,dt);continue;}
     {
       // A resident can switch from a routine to an escort, aid or shelter mid-rise.
       advanceResidentSeat(e,dt);
@@ -12893,6 +12910,7 @@ function beginAnimalTrophy(body,id){
     if(error){msg(error,'bad');return false;}
     if(!collectStock(body,id,1))return false;
     play('carve',P.x,P.y);
+    if(id==='deerHide')leaveCarcassScent(body);
     const q=S.flags.flatStory,count=(q?.hides||0)+cnt('deerHide');
     if(id==='deerHide' && q?.stage==='hunt' && count===1 && count>(q.foundHides||0)){
       q.foundHides=count;
@@ -13610,7 +13628,7 @@ function remarkTown(e){
   return town==='Рыбацкий посёлок'?'shore':town==='Разрушенная военная база'?'base':town==='Берёзки'||e.flatIndex!=null?'flat':'';
 }
 function remarkable(e){
-  return e!==P && e.alive && e.kind==='human' && e.fac==='loner' && !e.gunrunner && !e.captive && !e.wounded &&
+  return e!==P && e.alive && e.kind==='human' && e.fac==='loner' && !e.gunrunner && !e.stranger && !e.captive && !e.wounded &&
     !e.tgt && !e.disturbance && !e.carePatient && !e.careTeam && !e.alarmReply && !hostile(e,P) &&
     !/Сплю|Отдыхаю у себя/.test(e.activity||'') && residentScene?.a!==e && residentScene?.b!==e;
 }
@@ -13941,6 +13959,525 @@ function gunrunnerRumour(e){
     'У нас стволами не торгуют. По заброшкам ходит один, Сыч. Говорят, '+(slot.camping?'сейчас стоит ':'собирался ')+place+'. Ищи дым от костра. И к нему с оружием в руках не подходи: уйдёт.')];
 }
 
+/* ===================== волки: стая, огонь, подранки, туши ===================== */
+// Distances are in pixels. The fear radius shrinks as the pack grows bolder.
+const wolfRules={
+  fear:{fire:3.4*T,light:4.2*T,lightReach:7*T,cone:.8,give:18},
+  flank:{spread:1.25,ring:150},
+  wounded:{calm:.45,bold:.28,heal:180},
+  carrion:{life:360,arrive:[20,45],range:70*T,feed:1.4*T}
+};
+// 0: a quiet day. 1: a deep night inside the blizzard front.
+function wolfBoldness(){
+  const h=hour(),s=S.flags.blizzard?.stage;
+  let b=night()?.5:h<6.5||h>=19?.25:0;
+  if(s==='front')b+=.5;else if(s==='warning')b+=.25;
+  return clamp(b,0,1);
+}
+function wolfDark(){
+  const h=hour();
+  return h<6.5 || h>=19 || S.flags.blizzard?.stage==='front';
+}
+function wolfWounded(e){return e.woundedUntil>S.min;}
+function wolfSight(){return 280+80*wolfBoldness();}
+function onScreen(x,y,pad){
+  return Math.abs(x-cam.x)*Z<VW/2+pad && Math.abs(y-cam.y)*Z<VH/2+pad;
+}
+
+// A lit fire holds wolves outside a ring. A lamp does the same only in the dark,
+// only in its beam, and not for a pack at full boldness.
+function wolfFear(e,t){
+  const b=wolfBoldness(),scale=1-.35*b;
+  let best=null;
+  for(const f of WORLD_FIRES){
+    if(f.indoor || !fireLit(f))continue;
+    const r=wolfRules.fear.fire*scale;
+    if(dE(f,t)>r+2*T && dE(f,e)>r+T)continue;
+    const push=r-dE(f,e);
+    if(!best || push>best.push)best={x:f.x,y:f.y,r,push,kind:'fire'};
+  }
+  if(!best && t===P && P.alive && S.torch!==false && wolfDark() && b<1){
+    const d=dE(e,P),off=Math.abs(angD(P.ang,Math.atan2(e.y-P.y,e.x-P.x)));
+    if(d<wolfRules.fear.lightReach && off<wolfRules.fear.cone && seesActor(e,P,true)){
+      const r=wolfRules.fear.light*scale;
+      best={x:P.x,y:P.y,r,push:r-d,kind:'light'};
+    }
+  }
+  return best;
+}
+function wolfHoldBack(e,t,fear,dt){
+  const away=Math.atan2(e.y-fear.y,e.x-fear.x);
+  // Pace sideways along the ring so the pack never stands as a row of targets.
+  e.paceDir||=e.id%2?1:-1;
+  // In a beam it just stands and glares; pacing would carry it out of the light.
+  const along=away+(fear.kind==='fire'?e.paceDir*.32:0);
+  const x=fear.x+Math.cos(along)*fear.r,y=fear.y+Math.sin(along)*fear.r;
+  if(!clearFooting(x,y,e.r) || e.stuck>.3)e.paceDir*=-1;
+  goTo(e,x,y,fear.push>0?118:46,dt);
+  e.ang+=angD(e.ang,Math.atan2(t.y-e.y,t.x-e.x))*Math.min(1,dt*6);
+  e.pursuitSpeed=45;
+  if(e.barkT<=0){wolfGrowl(e,false);e.barkT=rnd(2.5,4.5);}
+  wolfWaitOut(e,dt);
+}
+// Patience runs out for the whole time the prey sits by the fire, near the ring or not.
+function wolfWaitOut(e,dt){
+  e.heldBack=(e.heldBack||0)+dt;
+  if(e.heldBack>wolfRules.fear.give*(1+wolfBoldness())){e.heldBack=0;leaveHunt(e);return true;}
+  return false;
+}
+
+// The nearest hunter comes straight in; the others take the sides.
+// Caught in a beam, a flanker keeps outside its reach and slips round to the side.
+function wolfFlankPoint(e,t,ring=0){
+  if(t!==P)return null;
+  const pack=ents.filter(w=>w.alive && w.species==='wolf' && w.wildGroup===e.wildGroup && w.tgt===P && !wolfWounded(w));
+  if(pack.length<2)return null;
+  // The nearest wolf leads; the others keep their side by id, so bites do not swap the roles.
+  const lead=pack.reduce((a,b)=>dE(b,P)<dE(a,P)?b:a);
+  const wings=pack.filter(w=>w!==lead).sort((a,b)=>a.id-b.id);
+  const i=wings.indexOf(e)+1,reach=e.r+P.r+4;
+  // A flanker that keeps failing its route goes straight in for a while.
+  if(e.routeRetry>0 || e.stuck>.4)e.flankOff=WX.time+2;
+  if(i<=0 || e.flankOff>WX.time || dE(e,P)<reach+6)return null;
+  const base=Math.atan2(lead.y-e.trail.y,lead.x-e.trail.x);
+  const side=(i%2?1:-1)*wolfRules.flank.spread*(i>2?1.6:1);
+  // The ring tightens as the wolf closes, so it arrives from the side, not behind the leader.
+  const r=Math.max(ring,clamp(dE(e,P)-40,reach-2,wolfRules.flank.ring));
+  const x=e.trail.x+Math.cos(base+side)*r,y=e.trail.y+Math.sin(base+side)*r;
+  return clearFooting(x,y,e.r)?{x,y}:null;
+}
+
+// A badly hurt wolf leaves the fight, and the rest of the pack does not drag it back.
+function wolfShouldRetreat(e){
+  const b=wolfBoldness(),line=lerp(wolfRules.wounded.calm,wolfRules.wounded.bold,b);
+  return e.hp<e.maxhp*line;
+}
+function wolfRetreat(e){
+  e.woundedUntil=S.min+wolfRules.wounded.heal;
+  e.pursuingPlayer=false;e.watchId=null;e.wolfWatch=0;e.heldBack=0;e.carrion=null;
+  leaveHunt(e);
+  if(dE(e,P)<200)wolfGrowl(e,false);
+}
+function wolfHeal(e){
+  if(e.woundedUntil!=null && !wolfWounded(e)){
+    e.woundedUntil=null;e.hp=Math.max(e.hp,e.maxhp*.6);
+  }
+}
+
+/* запах свежей туши */
+function leaveCarcassScent(body){
+  const list=S.flags.carcassScent||=[];
+  if(list.some(s=>dE(s,body)<T))return;
+  list.push({x:body.x,y:body.y,until:S.min+wolfRules.carrion.life,
+    arrive:S.min+ri(...wolfRules.carrion.arrive),pack:null});
+}
+function carrionPack(s){
+  let best=null,near=wolfRules.carrion.range;
+  for(const e of ents){
+    if(!e.alive || e.species!=='wolf' || e.tgt || wolfWounded(e) || e.carrion)continue;
+    if((S.flags.carcassScent||[]).some(o=>o.pack===e.wildGroup))continue;
+    const d=dE(e,s);
+    if(d<near){near=d;best=e.wildGroup;}
+  }
+  return best;
+}
+// Out of sight the pack is moved to the edge of the carcass; on screen it walks in.
+function bringPack(s){
+  const pack=ents.filter(e=>e.alive && e.wildGroup===s.pack && !wolfWounded(e));
+  const watched=onScreen(s.x,s.y,240) || dE(P,s)<14*T;
+  let edge=null;
+  if(watched){
+    const away=Math.atan2(s.y-P.y,s.x-P.x);
+    for(let i=0;i<24 && !edge;i++){
+      const a=away+rnd(-1.1,1.1),r=rnd(13,17)*T,x=s.x+Math.cos(a)*r,y=s.y+Math.sin(a)*r;
+      if(clearFooting(x,y,13) && !onScreen(x,y,120) && findPath(x,y,s.x,s.y,true,13))edge={x,y};
+    }
+  }
+  for(const e of pack){
+    if(!watched || edge){
+      const from=watched?edge:s;
+      for(let i=0;i<12;i++){
+        const x=from.x+rnd(-1.2,1.2)*T,y=from.y+rnd(-1.2,1.2)*T;
+        if(clearFooting(x,y,e.r) && (!watched || !onScreen(x,y,60))){e.x=x;e.y=y;break;}
+      }
+    }
+    e.roam=e.wander=e.path=null;e.returning=false;e.carrion=s;
+  }
+}
+function tickCarcassScent(){
+  const list=S.flags.carcassScent;
+  if(!list?.length)return;
+  for(const s of list){
+    if(s.pack==null && S.min>=s.arrive){
+      s.pack=carrionPack(s);
+      if(s.pack!=null)bringPack(s);else s.arrive=S.min+15;
+    }
+  }
+  for(let i=list.length-1;i>=0;i--){
+    if(S.min<list[i].until)continue;
+    for(const e of ents)if(e.carrion===list[i])e.carrion=null;
+    list.splice(i,1);
+  }
+}
+// A restored pack finds its carcass again by group.
+function restoreCarcassScent(){
+  for(const s of S.flags.carcassScent||[])if(s.pack!=null)
+    for(const e of ents)if(e.alive && e.wildGroup===s.pack)e.carrion=s;
+}
+function wolfCarrion(e,dt){
+  const s=e.carrion;
+  if(!s)return false;
+  if(!(S.flags.carcassScent||[]).includes(s)){e.carrion=null;return false;}
+  const k=ents.indexOf(e)%4,a=k*1.57+.6;
+  const x=s.x+Math.cos(a)*wolfRules.carrion.feed*.6,y=s.y+Math.sin(a)*wolfRules.carrion.feed*.6;
+  if(dE(e,s)>wolfRules.carrion.feed){goTo(e,x,y,70,dt);e.forageLeft=0;return true;}
+  e.ang+=angD(e.ang,Math.atan2(s.y-e.y,s.x-e.x))*Math.min(1,dt*4);
+  // Feeding reads as the forage pose: head down, short pauses.
+  if(!(e.forageLeft>0))e.forageLeft=rnd(1.6,3);
+  e.forageLeft=Math.max(.01,e.forageLeft-dt);
+  return true;
+}
+
+/* ===================== чужие люди и следы на снегу ===================== */
+// Двое у костра на дороге: можно пройти мимо, погреться и расспросить, поторговать.
+// Засада на дальней тропе: перед ней свежие следы, дым и брошенная вещь.
+// Как и Сыч, чужие существуют как расписание по дням; живые люди появляются,
+// только когда герой подходит к месту, и не сохраняются: после загрузки их строит расписание.
+const roadCampSites=[
+  {x:259.5,y:243,road:[[257.08,265.8],[261.48,225.22]],at:'на трассе к базе'},
+  {x:318,y:276,road:[[298.78,271.08],[341.31,287.8]],at:'на дороге к Берёзкам'},
+  {x:312,y:151.5,road:[[301.32,154.19],[324.81,148.68]],at:'на дороге к озеру'}
+];
+const ambushSites=[
+  {road:[[180.48,321.89],[151.44,295.72]],at:'на тропе к болоту'},
+  {road:[[219.73,408.61],[169.04,423.04]],at:'на южной дороге к Хутору'},
+  {road:[[120.86,149.6],[100.8,133.24]],at:'на тропе к вышке'}
+];
+const strangerTiming={camp:[9*60,19*60],ambush:[10*60,16*60],spawn:60*T,leave:84*T,demand:12,
+  hint:2.4*T,spot:12*T,spring:6*T,talk:9*T};
+const strangerNames=['Гена','Рыжий','Толик','Сиплый','Борода','Михалыч','Лёха','Седой'];
+let strangersLoaded=false;
+function strangerState(){return S.flags.strangers||={};}
+function strangerDay(minute=S.min){return Math.floor(minute/1440);}
+function strangerRoll(day,k){return hash2(day*31+k*7,k*131+day);}
+function strangerHours(win,minute=S.min){const m=minute%1440;return m>=win[0] && m<win[1];}
+// Most days someone camps by a road; an ambush is rare and never on the first two days.
+function roadCampToday(day=strangerDay()){
+  if(strangerRoll(day,1)>=.55)return null;
+  return roadCampSites[Math.floor(strangerRoll(day,2)*roadCampSites.length)];
+}
+function ambushToday(day=strangerDay()){
+  if(day<2 || strangerRoll(day,3)>=.3)return null;
+  return ambushSites[Math.floor(strangerRoll(day,4)*ambushSites.length)];
+}
+function stormNow(){return S.flags.blizzard && S.flags.blizzard.stage!=='calm';}
+function strangerPair(day){
+  const a=Math.floor(strangerRoll(day,5)*strangerNames.length);
+  return [strangerNames[a],strangerNames[(a+1+Math.floor(strangerRoll(day,6)*(strangerNames.length-1)))%strangerNames.length]];
+}
+// A clear, firm spot near the point (in pixels), never on ice, in the swamp or deep forest.
+function strangerSpot(x,y,reach=8*T,room=22){
+  for(let r=0;r<reach;r+=6)for(let k=0;k<Math.max(1,Math.round(r/5));k++){
+    const a=k/Math.max(1,Math.round(r/5))*Math.PI*2+r*.13,px=x+Math.cos(a)*r,py=y+Math.sin(a)*r;
+    if(winterFloor(px,py) || swampAt(px,py) || basinRadius(px/T,py/T,lakeShape)<1.03 || forestDepth(px,py)>.45)continue;
+    if(clearFooting(px,py,room))return {x:px,y:py};
+  }
+  return null;
+}
+// A hiding place off the trail, under the trees where possible.
+function coverSpot(x,y,nx,ny,near,far,room=14){
+  let open=null;
+  for(let r=near;r<=far;r+=.5*T)for(const k of [0,.6,-.6,1.2,-1.2]){
+    const px=x+nx*r+ny*k*T,py=y+ny*r-nx*k*T;
+    if(winterFloor(px,py) || swampAt(px,py) || basinRadius(px/T,py/T,lakeShape)<1.03 || !clearFooting(px,py,room))continue;
+    if(forestDepth(px,py)>.3)return {x:px,y:py};
+    open||={x:px,y:py};
+  }
+  return open;
+}
+function roadFrame(road){
+  const [a,b]=road,dx=(b[0]-a[0])*T,dy=(b[1]-a[1])*T,len=Math.hypot(dx,dy);
+  return {mid:{x:(a[0]+b[0])*T/2,y:(a[1]+b[1])*T/2},ux:dx/len,uy:dy/len,len};
+}
+
+/* следы */
+function layBootTrail(from,to,people=1,minute=S.min){
+  const d=dE(from,to),a=Math.atan2(to.y-from.y,to.x-from.x),c=Math.cos(a),s=Math.sin(a);
+  for(let p=0;p<people;p++){
+    const shift=(p-(people-1)/2)*9;
+    for(let i=0,step=0;i<=d;i+=14,step++){
+      const side=step%2?1:-1,x=from.x+c*i-s*(shift+side*3.5),y=from.y+s*i+c*(shift+side*3.5);
+      if(snowUnderFoot(x,y))recordTrace({x,y,a,t:minute,type:'boot',side,depth:forestDepth(x,y),scale:1,blood:0});
+    }
+  }
+}
+function layWolfTrail(from,to,minute=S.min){
+  const d=dE(from,to),a=Math.atan2(to.y-from.y,to.x-from.x),c=Math.cos(a),s=Math.sin(a);
+  for(let i=0,step=0;i<=d;i+=9,step++){
+    const side=step%2?1:-1,x=from.x+c*i-s*side*2.6,y=from.y+s*i+c*side*2.6;
+    if(snowUnderFoot(x,y))recordTrace({x,y,a,t:minute,type:'wolf',depth:forestDepth(x,y)});
+  }
+}
+// Fresh wolf tracks run out from a pack the hero is nearing, before the pack itself is in sight.
+function tickWolfSigns(){
+  const state=strangerState(),signs=state.wolfSigns||={};
+  if(stormNow() || !P.alive)return;
+  for(const e of ents){
+    if(!e.alive || e.species!=='wolf' || e.tgt || signs[e.wildGroup]>S.min)continue;
+    const d=dE(e,P);
+    if(d<18*T || d>40*T)continue;
+    signs[e.wildGroup]=S.min+120;
+    const toward=Math.atan2(P.y-e.y,P.x-e.x)+rnd(-.6,.6),start={x:e.x+Math.cos(toward)*d*.45,y:e.y+Math.sin(toward)*d*.45};
+    const back=Math.atan2(e.y-start.y,e.x-start.x)+rnd(-.35,.35);
+    layWolfTrail(start,{x:start.x+Math.cos(back)*12*T,y:start.y+Math.sin(back)*12*T},S.min-ri(10,40));
+  }
+}
+
+/* живые люди */
+function spawnStranger(name,x,y,wpn,extra){
+  const e=mkHuman({name,fac:'loner',x:x/T,y:y/T,wpn,ang:0});
+  Object.assign(e,{stranger:true,home:{x:e.x,y:e.y},hp:90,maxhp:90,inv:{},money:0},extra);
+  ents.push(e);return e;
+}
+function strangerFire(x,y){
+  const fire={x,y,field:true,npcCamp:true,flame:S.min+9999,embers:S.min+9999,fuelSpan:60,strangerFire:true};
+  WORLD_FIRES.push(fire);return fire;
+}
+function removeStrangerFire(fire){const i=WORLD_FIRES.indexOf(fire);if(i>=0)WORLD_FIRES.splice(i,1);}
+function spawnRoadCamp(site,day){
+  // On the verge, three tiles off the crown, so the road stays open.
+  const fr=roadFrame(site.road),k=(site.x*T-fr.mid.x)*fr.ux+(site.y*T-fr.mid.y)*fr.uy;
+  const verge=coverSpot(fr.mid.x+fr.ux*k,fr.mid.y+fr.uy*k,-fr.uy,fr.ux,3*T,6*T,26);
+  const base=verge && forestDepth(verge.x,verge.y)<=.45?verge:strangerSpot(site.x*T,site.y*T);
+  if(!base)return;
+  const fire=strangerFire(base.x,base.y),[a,b]=strangerPair(day);
+  const goods={cans:ri(2,4),sausage:ri(1,2),tea:1,matches:ri(1,3),bandage:ri(1,2),wood:2};
+  const one=spawnStranger(a,base.x+24,base.y+4,'w_toz34',{roadCamp:day,fireRef:fire,inv:goods,money:ri(150,300),lead:true,ang:Math.PI});
+  const two=spawnStranger(b,base.x-22,base.y-6,'w_pm',{roadCamp:day,fireRef:fire});
+  two.partner=one;one.partner=two;
+  // Their own tracks: from the road to the fire, and to the trees for firewood.
+  const f=roadFrame(site.road),road={x:f.mid.x+(base.x-f.mid.x)*.15,y:f.mid.y+(base.y-f.mid.y)*.15};
+  layBootTrail(road,base,2,S.min-ri(60,180));
+  const side=Math.atan2(base.y-f.mid.y,base.x-f.mid.x);
+  layBootTrail(base,{x:base.x+Math.cos(side)*5*T,y:base.y+Math.sin(side)*5*T},1,S.min-ri(20,90));
+}
+function spawnAmbush(site,day){
+  const f=roadFrame(site.road),nx=-f.uy,ny=f.ux;
+  const left=coverSpot(f.mid.x,f.mid.y,nx,ny,2.5*T,6*T),right=coverSpot(f.mid.x,f.mid.y,-nx,-ny,2.5*T,6*T);
+  if(!left || !right)return;
+  const [a,b]=strangerPair(day+101),state=strangerState();
+  const one=spawnStranger(a,left.x,left.y,'w_toz34',{ambush:day,lead:true,money:ri(30,90),inv:{cans:1}});
+  const two=spawnStranger(b,right.x,right.y,'w_pm',{ambush:day,money:ri(20,60)});
+  one.partner=two;two.partner=one;
+  for(const e of [one,two]){e.ang=Math.atan2(f.mid.y-e.y,f.mid.x-e.x);e.ambushState=state.ambushTalked===day?'demand':'wait';}
+  // A small fire behind the left man: the smoke shows above the trees from far off.
+  const smoke=coverSpot(left.x,left.y,nx,ny,4*T,8*T,18);
+  if(smoke)one.fireRef=two.fireRef=strangerFire(smoke.x,smoke.y);
+  if(state.ambushHints===day)return;
+  state.ambushHints=day;
+  // Two men walked the trail from both ends, then stepped off into the trees.
+  const minute=S.min-ri(30,120),edge=k=>({x:f.mid.x+f.ux*k*T,y:f.mid.y+f.uy*k*T});
+  layBootTrail(edge(-16),edge(-3),2,minute);layBootTrail(edge(-3),left,1,minute);
+  layBootTrail(edge(16),edge(3),1,minute);layBootTrail(edge(3),right,1,minute);
+  const drop=edge(-9),finds=S.flags.fieldFinds||={};
+  finds['ambush-'+day]={x:drop.x+nx*T*.6,y:drop.y+ny*T*.6,type:'loose',loot:{cans:1},name:'Брошенная банка',stash:'winter-find-ambush-'+day,ambushHint:day};
+}
+function strangersLive(kind){return ents.filter(e=>e.stranger && e.alive && e[kind]!=null);}
+function removeStrangers(list){
+  for(const e of list){
+    const i=ents.indexOf(e);if(i>=0)ents.splice(i,1);
+    if(e.fireRef && !ents.some(o=>o.alive && o.fireRef===e.fireRef))removeStrangerFire(e.fireRef);
+    if(S.flags.angry && e.uid)delete S.flags.angry[e.uid];
+  }
+}
+function restoreStrangers(){
+  strangersLoaded=true;
+  for(let i=WORLD_FIRES.length-1;i>=0;i--)if(WORLD_FIRES[i].strangerFire)WORLD_FIRES.splice(i,1);
+}
+function strangerSeen(e){return dE(e,P)<14*T && los(P.x,P.y,e.x,e.y);}
+function tickStrangers(){
+  const state=strangerState(),day=strangerDay(),loaded=strangersLoaded;strangersLoaded=false;
+  // Hints from an old ambush melt into the season: the dropped can stays only that day.
+  for(const [key,f] of Object.entries(S.flags.fieldFinds||{}))if(f.ambushHint!=null && f.ambushHint<day-1)delete S.flags.fieldFinds[key];
+  tickWolfSigns();tickAmbushHints();
+  for(const [kind,site,win,gone] of [['roadCamp',roadCampToday(day),strangerTiming.camp,'campGone'],
+    ['ambush',ambushToday(day),strangerTiming.ambush,'ambushGone']]){
+    const live=strangersLive(kind);
+    if(live.length){
+      if(live.some(e=>e.leaving))continue;
+      const over=live[0][kind]!==day || !strangerHours(win) || stormNow();
+      const far=live.every(e=>dE(e,P)>strangerTiming.leave && !strangerSeen(e));
+      if(far){removeStrangers(live);continue;}
+      if(over){
+        if(stormNow() && live.some(strangerSeen))sayLine(live[0],'Метель идёт. Уходим, пока видно дорогу.');
+        for(const e of live)strangerLeave(e,false);
+      }
+      continue;
+    }
+    if(!site || state[gone]===day || !strangerHours(win) || stormNow() || !P.alive)continue;
+    const at=kind==='roadCamp'?{x:site.x*T,y:site.y*T}:roadFrame(site.road).mid;
+    const d=dE(P,at);
+    if(d>strangerTiming.spawn || !loaded && d<10*T)continue;
+    if(kind==='roadCamp')spawnRoadCamp(site,day);else spawnAmbush(site,day);
+  }
+}
+function strangerLeave(e,hurt){
+  const state=strangerState();
+  if(e.roadCamp!=null)state.campGone=e.roadCamp;
+  if(e.ambush!=null)state.ambushGone=e.ambush;
+  const away=Math.atan2(e.y-P.y,e.x-P.x);
+  e.leaving={x:e.x+Math.cos(away)*30*T,y:e.y+Math.sin(away)*30*T,speed:hurt?128:70};
+  e.tgt=null;e.angry=0;e.wary=0;
+  if(e.fireRef && !hurt){e.fireRef.flame=S.min+10;e.fireRef.embers=S.min+40;}
+}
+function strangerFight(e){
+  for(const o of [e,e.partner])if(o?.alive && !o.leaving){rememberAttacker(o);o.ambushState='fight';}
+}
+function strangerAttacked(e){
+  if(e.leaving || e.angry)return;
+  sayLine(e,e.ambush!=null?'Ах ты!..':'Ты что творишь?!');
+  strangerFight(e);
+}
+function strangerAI(e,dt){
+  e.cool-=dt;
+  if(e.reload>0){e.reload-=dt;if(e.reload<=0)e.mag=WP[e.wpn].mag;}
+  if(e.leaving){
+    const l=e.leaving;goTo(e,l.x,l.y,l.speed,dt);
+    if(dE(e,P)>22*T || dE(e,P)>12*T && !los(P.x,P.y,e.x,e.y) || dE(e,l)<12)removeStrangers([e]);
+    return;
+  }
+  if(e.angry){
+    // They fight until it goes badly, then run.
+    e.fightT=(e.fightT||0)+dt;
+    if(e.hp<e.maxhp*.5 || e.fightT>40 || !P.alive){sayLine(e,'Уходим!');strangerLeave(e,true);if(e.partner?.alive && !e.partner.leaving)strangerLeave(e.partner,true);return;}
+    e.tgt=P;aiHuman(e,dt);return;
+  }
+  // Wolves attack anyone; strangers defend themselves.
+  if(e.tgt && e.tgt!==P && e.tgt.alive){aiHuman(e,dt);return;}
+  e.tgt=null;
+  if(e.ambush!=null){ambushAI(e,dt);return;}
+  roadCampAI(e,dt);
+}
+function roadCampAI(e,dt){
+  const d=dE(e,P),sees=P.alive && d<strangerTiming.talk && los(e.x,e.y,P.x,P.y);
+  if(sees && e.lead && !e.greeted){e.greeted=true;sayLine(e,heroArmed()?'Эй! Мы мирные. Ствол опусти.':'Эй, путник! Мимо идёшь или к огню?');}
+  if(sees && heroArmed() && d<6*T){
+    facePoint(e,P,dt);e.aw=1;
+    if(!e.wary){e.wary=.01;if(e.lead && e.greeted)sayLine(e,'Ствол опусти, говорю. Мы тебе не враги.');}
+    e.wary+=dt;return;
+  }
+  e.aw=0;e.wary=0;
+  if(e.talkUntil>S.min || P.alive && d<4*T){facePoint(e,P,dt);return;}
+  if(dE(e,e.home)>6){goTo(e,e.home.x,e.home.y,60,dt);return;}
+  if(e.fireRef)e.ang+=angD(e.ang,Math.atan2(e.fireRef.y-e.y,e.fireRef.x-e.x))*Math.min(1,dt*2);
+}
+// Ambushers wait off the trail; when the hero comes close they step out and demand money.
+function ambushAI(e,dt){
+  const state=strangerState(),d=dE(e,P),day=e.ambush;
+  if(e.ambushState==='wait'){
+    const close=P.alive && d<strangerTiming.spring && los(e.x,e.y,P.x,P.y);
+    if(!close){
+      if(state.ambushNoticed===day && e.lead && !state.ambushSpotted && d<strangerTiming.spot && los(P.x,P.y,e.x,e.y)){
+        state.ambushSpotted=day;msg('У тропы кто-то затаился. Засада.','bad');
+      }
+      return;
+    }
+    for(const o of [e,e.partner])if(o?.alive && o.ambushState==='wait'){o.ambushState='demand';o.demandT=0;}
+    state.ambushTalked=day;
+    sayLine(e.lead?e:e.partner,'Стоять! Деньги на снег, и иди своей дорогой.');
+    return;
+  }
+  if(e.ambushState==='demand'){
+    facePoint(e,P,dt);e.aw=1;
+    // Step onto the edge of the trail, but no closer than arm's reach of the hero.
+    if(d>3.2*T)goTo(e,e.x+(P.x-e.x)*.02,e.y+(P.y-e.y)*.02,40,dt);
+    if(e.talkUntil>S.min)return;
+    e.demandT=(e.demandT||0)+dt;
+    if(!e.lead)return;
+    if(d>12*T){sayLine(e,'Беги, беги! В другой раз не уйдёшь.');ambushDone(e);return;}
+    if(e.demandT>strangerTiming.demand){sayLine(e,'Ну, сам выбрал.');strangerFight(e);}
+  }
+}
+// The hero can take back what was taken: the robbed money is on the leader's body.
+function strangerFalls(e,body){
+  const state=strangerState();
+  if(e.roadCamp!=null)state.campGone=e.roadCamp;
+  if(e.ambush!=null)state.ambushGone=e.ambush;
+  if(e.took)body.loot.money=(body.loot.money||0)+e.took;
+  if(e.fireRef){e.fireRef.flame=Math.min(e.fireRef.flame,S.min+20);e.fireRef.embers=Math.min(e.fireRef.embers,S.min+50);}
+}
+function ambushDone(e){for(const o of [e,e.partner])if(o?.alive && !o.leaving){o.ambushState='done';strangerLeave(o,false);}}
+// Passing a fresh hint warns the hero once per ambush.
+function tickAmbushHints(){
+  const day=strangerDay(),site=ambushToday(day),state=strangerState();
+  if(!site || state.ambushHints!==day || state.ambushNoticed===day || !P.alive)return;
+  const drop=S.flags.fieldFinds?.['ambush-'+day];
+  const near=(drop && dE(P,drop)<strangerTiming.hint) ||
+    (S.flags.snowMarks||[]).some(m=>m.type==='boot' && S.min-m.t<200 && m.t<S.min-20 && dE(m,P)<strangerTiming.hint*.6 &&
+      dE(m,roadFrame(site.road).mid)<18*T && winterMarkAlpha(m)>.4);
+  const fire=WORLD_FIRES.find(f=>f.strangerFire && fireLit(f) && dE(f,roadFrame(site.road).mid)<9*T);
+  const smoke=fire && dE(P,fire)<16*T && dE(P,fire)>8*T;
+  if(!near && !smoke)return;
+  state.ambushNoticed=day;
+  msg(smoke && !near?'Над деревьями дым. Кто-то греется у тропы и не хочет, чтобы его видели.':
+    'Свежие следы: двое шли по тропе и свернули в лес. Похоже, кто-то ждёт.','say');
+}
+
+/* разговоры */
+function talkStranger(e){
+  if(e.ambush!=null){talkAmbush(e.lead?e:e.partner||e);return;}
+  const lead=e.lead?e:e.partner?.alive?e.partner:e;
+  if(heroArmed()){sayLine(lead,'Ствол убери, тогда поговорим.');lead.wary||=.01;return;}
+  lead.talkUntil=S.min+.7;lead.ang=Math.atan2(P.y-lead.y,P.x-lead.x);
+  const state=strangerState(),day=lead.roadCamp,met=state.campMet===day;
+  dialog({ent:lead,n:lead.name,grp:'Прохожие',att:'греются у костра на дороге'},
+    [met?'А, это ты. Садись, места хватит.':'Мы не здешние. Идём с юга, вот, остановились погреться. Ты не бойся, мы мирные.'],()=>{
+    state.campMet=day;
+    const options=[{t:'Поторгуем?',fn:()=>openTrade(lead)}];
+    if(state.campWarm!==day)options.push({t:'Можно погреться у вас?',fn:()=>{
+      state.campWarm=day;
+      say('Садись, грейся. '+strangerNews());
+    }});
+    options.push({t:'Мимо иду',fn:()=>{closePanel();sayLine(lead,'Ну, ступай. Дорога длинная.');}});
+    return options;
+  },'dialog',lead);
+}
+// News from the road: the ambush if one is set today, else wolves, else Сыч.
+function strangerNews(){
+  const day=strangerDay(),ambush=ambushToday(day),state=strangerState();
+  if(ambush && state.ambushGone!==day)return 'Только '+ambush.at+' не ходи. Видели там двоих, сидят у тропы и ждут. Мы крюк дали.';
+  const pack=ents.find(e=>e.alive && e.species==='wolf' && dE(e,P)<60*T);
+  if(pack){
+    const a=Math.atan2(pack.y-P.y,pack.x-P.x),side=['к востоку','к югу','к западу','к северу'][Math.round(((a+2*Math.PI)%(2*Math.PI))/(Math.PI/2))%4];
+    return 'Волки тут ходят, '+side+' отсюда. Следы свежие, стая. Будешь в лесу — держи огонь под рукой.';
+  }
+  if(!S.dead.gunrunner)return 'Если ствол нужен, ищи Сыча. Он по заброшкам ходит, у костра сидит.';
+  return 'Тихо нынче на дорогах. Холодно только.';
+}
+function ambushPrice(){return S.money<20?S.money:Math.max(20,Math.ceil(S.money*.5));}
+function talkAmbush(e){
+  const state=strangerState(),day=e.ambush;
+  if(e.ambushState==='wait'){for(const o of [e,e.partner])if(o?.alive){o.ambushState='demand';o.demandT=0;}state.ambushTalked=day;}
+  if(e.ambushState!=='demand')return;
+  e.talkUntil=S.min+.7;
+  const price=ambushPrice(),noticed=state.ambushNoticed===day;
+  dialog({ent:e,n:e.name,grp:'Чужие',att:'засада на тропе'},['Деньги на снег. Все. И без глупостей.'],()=>{
+    const options=[];
+    if(price>0)options.push({t:'Отдать '+price+' RU',fn:()=>{
+      S.money-=price;e.took=(e.took||0)+price;closePanel();sayLine(e,'Умный. Проходи и не оглядывайся.');ambushDone(e);
+    }});
+    else options.push({t:'У меня ничего нет',fn:()=>{closePanel();sayLine(e,'Пустой? Тьфу. Проваливай.');ambushDone(e);}});
+    if(!e.bargained)options.push({t:noticed?'Я вас ещё по следам заметил. Разойдёмся тихо?':'Давай без этого. Разойдёмся?',fn:()=>{
+      e.bargained=true;
+      // Calm words work only when the hero is ready: he saw them coming or holds a gun.
+      if(noticed || heroArmed()){closePanel();sayLine(e,noticed?'Глазастый... Ладно, иди.':'Ладно, ладно. Иди, не стреляй.');ambushDone(e);}
+      else say('Не о чем нам договариваться. Деньги!');
+    }});
+    options.push({t:'Не отдам',fn:()=>{closePanel();sayLine(e,'Ну, сам выбрал.');strangerFight(e);}});
+    return options;
+  },'dialog',e);
+}
+
 const wolfTerritories=[[67,94],[87,409],[417,409]];
 // Short traverses cross actual lanes between two forest edges. The first point
 // is also the entry point for a newly arriving pack or herd.
@@ -14069,7 +14606,7 @@ function wildForage(e,dt){
 }
 function watchWolfTarget(e,t,dt){
   if(e.watchId!==t.id){
-    e.watchId=t.id;e.wolfWatch=.42;
+    e.watchId=t.id;e.wolfWatch=.42*(1-.5*wolfBoldness());
   }
   e.forageLeft=0;
   if(e.flash>0 || e.hp<e.maxhp*.35 || dE(e,t)<42)e.wolfWatch=0;
@@ -14079,7 +14616,7 @@ function watchWolfTarget(e,t,dt){
 function wildAI(e,dt){
   if(e.kind==='dog'){
     e.pursuingPlayer=false;
-    if(dE(e,P)<380||e.tgt){aiDog(e,dt);return;}
+    if(dE(e,P)<380||e.tgt||e.carrion){aiDog(e,dt);return;}
   }
   if(dE(e,P)>1150 && !e.fright && !e.flight){e.noticeTime=0;e.forageLeft=0;return;}
   const threat=e.species==='deer' && deerThreat(e,dt);
@@ -25431,7 +25968,7 @@ function winterRestore(d){
   delete S.flags.energyUntil;
   iceMotion.delete(P);P.iceGliding=false;
   FIRE.unburnt=!!S.flags.flatStory?.fueled;
-  restoreFieldFires();restoreFinds();winterPeopleRestore();restoreWildlife();restoreGunrunner();
+  restoreFieldFires();restoreFinds();winterPeopleRestore();restoreWildlife();restoreGunrunner();restoreCarcassScent();restoreStrangers();
 
   for(const o of objs)if(o.stash)restoreContainer(o);
   for(const o of objs)if(o.expeditionCrate){
@@ -25532,6 +26069,7 @@ function winterUse(n){
   if(benchRest || n.k==='sitBench' || n.k==='standBench'){useBench(n);return true;}
   if(n.k==='settlementSurrender' || n.k==='settlementTerms'){settlementParley(n);return true;}
   if(n.k==='talk' && n.e.gunrunner){talkGunrunner(n.e);return true;}
+  if(n.k==='talk' && n.e.stranger){talkStranger(n.e);return true;}
   if(n.k==='talk' && (n.e.disturbance || n.e.tgt===P || S.flags.winterWanted?.[settlementAt(n.e)])){
     msg('Сейчас с тобой говорить не будут.');return true;
   }
@@ -25648,7 +26186,7 @@ function winterWeather(dt,runDistance=0){
   tickLoosePowder(dt);tickBranchSnow(dt);
   if(P.alive)winterHeatTick(dt,r,runDistance);else coldPuffs.length=0;
   tickHeroPause(dt,runDistance);
-  winterWildTick();cleanExpiredCrates();tickGunrunner();
+  winterWildTick();tickCarcassScent();cleanExpiredCrates();tickGunrunner();tickStrangers();
   WX.wind=.36+.15*Math.sin(S.min*.041)+.09*Math.sin(S.min*.15);
   mixWinterSoundscape(dt,r);
   if(!r && S.min>=(S.flags.frostSoundAt||0)){
