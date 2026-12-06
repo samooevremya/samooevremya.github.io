@@ -22402,6 +22402,29 @@ function drawAtlasGround(g,x,y,w,h){
       if(atlasChunks.size>36)atlasChunks.delete(atlasChunks.keys().next().value);
       g.drawImage(c,i*atlasChunk,j*atlasChunk);
     }
+  prefetchAtlasGround(x,y,w,h);
+}
+// Bake the ground ahead of the walker before the view reaches it. One chunk is
+// painted in a frame and rasterised in the next one, so no single frame pays
+// for a whole row of fresh chunks. The pixels are the same as a late bake.
+const atlasSink=winterCanvas(1,1),atlasHeading={x:0,y:0,cx:null,cy:null};let atlasRaster=null;
+function prefetchAtlasGround(x,y,w,h){
+  const cx=x+w/2,cy=y+h/2,hd=atlasHeading;
+  if(hd.cx!==null){hd.x=hd.x*.9+(cx-hd.cx)*.1;hd.y=hd.y*.9+(cy-hd.cy)*.1;}
+  hd.cx=cx;hd.cy=cy;
+  if(atlasRaster){atlasSink.getContext('2d').drawImage(atlasRaster,0,0,1,1);atlasRaster=null;return;}
+  const speed=Math.hypot(hd.x,hd.y);
+  if(speed<.2 || atlasChunks.size>=36)return;
+  const m=atlasChunk/2,ux=hd.x/speed,uy=hd.y/speed;let best=null,near=Infinity;
+  for(let j=Math.floor((y-m)/atlasChunk);j<Math.ceil((y+h+m)/atlasChunk);j++)
+    for(let i=Math.floor((x-m)/atlasChunk);i<Math.ceil((x+w+m)/atlasChunk);i++){
+      if(i<0 || j<0 || i*atlasChunk>=district.width*T || j*atlasChunk>=district.height*T || atlasChunks.has(i+','+j))continue;
+      const dx=(i+.5)*atlasChunk-cx,dy=(j+.5)*atlasChunk-cy,d=Math.hypot(dx,dy);
+      if(dx*ux+dy*uy<d*.3)continue;
+      if(d<near){near=d;best=[i,j];}
+    }
+  if(!best)return;
+  atlasRaster=atlasTerrainChunk(best[0],best[1],1);atlasChunks.set(best.join(','),atlasRaster);
 }
 // Offline orthophoto: take the same terrain, crowns, cast shadows, roofs and
 // shoreline as the play view. North is up and the scale is uniform across chunks.
