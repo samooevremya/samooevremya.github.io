@@ -4640,6 +4640,9 @@ let canopyCompanion = null;
 const nearCrown = document.createElement('canvas'), nearCtx = nearCrown.getContext('2d');
 function drawAutumnCrown(sprite, x, y, w, h) {
   if (w <= 0 || h <= 0) return;
+  // A cropped layer keeps its place inside the full crown square.
+  const crop = sprite.crop;
+  if (crop) { x += (crop.x + crop.w / 2 - .5) * w; y += (crop.y + crop.h / 2 - .5) * h; w *= crop.w; h *= crop.h; }
   const left = x - w / 2, top = y - h / 2, radius = 36;
   const nearPlayer = P && Math.abs(x-P.x)<=w/2+radius && Math.abs(y-P.y)<=h/2+radius;
   const e=canopyCompanion, nearNpc=e && Math.abs(x-e.x)<=w/2+radius && Math.abs(y-e.y)<=h/2+radius;
@@ -7941,6 +7944,18 @@ function drawRaisedHouse(h, i) {
     ctx.drawImage(skin,0,0,surface[0]*density*skin.width/roof.width,surface[1]*density*skin.height/roof.height,rx,ry,(w+6)*(1+k),(d+6)*(1+k));ctx.restore();
   }
 }
+function croppedLayer(canvas, data, w, h) {
+  let left = w, top = h, right = -1, bottom = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (data[(y * w + x) * 4 + 3]) {
+    if (x < left) left = x; if (x > right) right = x; if (y < top) top = y; if (y > bottom) bottom = y;
+  }
+  if (right < 0) return canvas;
+  const cw = right - left + 1, ch = bottom - top + 1, out = document.createElement('canvas');
+  out.width = cw; out.height = ch;
+  out.getContext('2d').drawImage(canvas, left, top, cw, ch, 0, 0, cw, ch);
+  out.crop = { x: left / w, y: top / h, w: cw / w, h: ch / h };
+  return out;
+}
 function makeLeaves(c, clean) {
   const w = c.width, h = c.height, base = c.getContext('2d').getImageData(0, 0, w, h),
         fol = clean.getContext('2d').getImageData(0, 0, w, h);
@@ -7973,6 +7988,9 @@ function makeLeaves(c, clean) {
       }
     }
   frames.forEach((a, j) => a.getContext('2d').putImageData(pix[j], 0, 0));
+  // The two upper layers cover only the middle of the crown. Keep their opaque
+  // box, so every frame blends a fraction of the transparent margin.
+  for (let j = 2; j < frames.length; j++) frames[j] = croppedLayer(frames[j], pix[j].data, w, h);
   canopyLayers.set(c, frames);
 }
 // Build the clean counterpart with the same transform used by the original tree stamp.
@@ -11198,7 +11216,7 @@ function powderSkin(source,roof=false){
       clamp(edge*.74+Math.max(0,lite-.14)*(.85+patch)+patch*.25-.13,0,.94);
     dst[k]=215+shade;dst[k+1]=222+shade;dst[k+2]=225+shade;dst[k+3]=a*amount;
   }
-  g.putImageData(img,0,0);snowSkins.set(source,c);return c;
+  g.putImageData(img,0,0);if(source.crop)c.crop=source.crop;snowSkins.set(source,c);return c;
 }
 function drawFreshSkin(g,source,x,y,w,h,roof=false){
   const level=S.flags.freshSnow?.open;
