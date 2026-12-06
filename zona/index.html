@@ -2354,8 +2354,8 @@ const ITEMS = {
   cans: { n: 'Консервы', price: 90, heal: 12, w: 0.5, d: '+12 здоровья' },
   a9: { n: 'Патроны 9×18', price: 8, ammo: 1, w: 0.01, d: 'Для ПМ.' },
   a12: { n: 'Дробь 12 калибра', price: 20, ammo: 1, w: 0.04, d: 'Для ТОЗ-34.' },
-  w_toz34: { n: 'ТОЗ-34', price: 2700, weapon: 1, w: 3.1, d: 'Длинная охотничья двустволка. Дробь ложится плотнее, чем у обреза.' },
-  w_pm: { n: 'ПМ', price: 600, weapon: 1, w: 0.8 },
+  w_toz34: { n: 'ТОЗ-34', price: 1100, weapon: 1, w: 3.1, d: 'Длинная охотничья двустволка. Дробь ложится плотнее, чем у обреза.' },
+  w_pm: { n: 'ПМ', price: 520, weapon: 1, w: 0.8 },
   ar_jacket: { n: 'Кожаная куртка', price: 300, armor: 0.1, w: 3 },
 };
 const WP = {
@@ -3467,6 +3467,7 @@ function hurt(e, dmg, src, ang, shot, meleeHit=false) {
       winterAttackSeen(e,witnesses,meleeHit,lethal);
     }
   }
+  if(src===P && e.gunrunner && e.alive && dmg>0 && !e.fleeing)rememberAttacker(e);
   if(e.protectedResident)return;
   if (!e.alive || e.sid === 'sid' || (e.sid==='fox' && src===P)) return;
   if (src === P) e.hitByP = 1;
@@ -3495,6 +3496,8 @@ function hurt(e, dmg, src, ang, shot, meleeHit=false) {
 }
 function kill(e, src,loud=false,attackWitnesses) {
   if (e.protectedResident || e.sid === 'sid') return;
+  // Only the hero can end the arms dealer's rounds; wolves and frost only drive him off.
+  if(e.gunrunner && src!==P){e.hp=Math.max(e.hp,1);if(!e.fleeing)startGunrunnerLeave(e,false);return;}
   e.alive = 0; e.hp = 0;
   if (e === P) { deathT = 1.6; play('hurt'); return; }
   if(e.wildId)fallenWild(e);
@@ -3503,6 +3506,7 @@ function kill(e, src,loud=false,attackWitnesses) {
   const witnesses = src === P && e.fac === 'loner' ? (attackWitnesses ?? lonerWitnesses(e,loud)) : null;
   (witnesses || ents).forEach(o => { if (o.alive && o !== e && o.kind === 'human' && o.fac === e.fac && dE(o, e) < 420) o.morale = (o.morale === undefined ? 1 : o.morale) - 0.3; });
   if (decals.length > 140) decals.shift();
+  if(e.gunrunner)gunrunnerFalls(e);
   const body=dropBody(e,!!witnesses?.length,src==='blizzard'||src==='cold');
   const byPlayer = src === P;
   if (byPlayer) {
@@ -4223,6 +4227,7 @@ function update(dt) {
   }
   for (const e of ents) {
     if (!e.alive || e === P) continue;
+    if(e.gunrunner){gunrunnerAI(e,dt);continue;}
     {
       // A resident can switch from a routine to an escort, aid or shelter mid-rise.
       advanceResidentSeat(e,dt);
@@ -6043,6 +6048,7 @@ function stockCond(e, id) {
   e.wcond = e.wcond || {}; if (e.wcond[id] == null) e.wcond[id] = ri(55, 85); return e.wcond[id];
 }
 function tradeStock(e) {
+  if(e?.gunrunner)return gunrunnerStock(e);
   if(e?.service)return serviceStock(e).filter(row=>!isGun(row.id));
   if (e) return Object.keys(e.inv).filter(id => ITEMS[id] && e.inv[id]>0 && !(winterWorkwear[id] || isGun(id))).map(id => ({
     id,q:1,p:Math.max(purchaseCost((itemBasePrice(id) ?? ITEMS[id].sell ?? 1)*gearRetail(id)*(S.rep>=20?1.1:1.3)),sellPrice(id,false)+1),c:e.inv[id],cond:isGun(id)?vendorGun(e,id,0).cond:null
@@ -13278,7 +13284,7 @@ function winterLocalTopics(e,work){
   const mem=talkMemory(e)||{},story=residentStory(e),options=[];
   if(!mem.met)options.push(rememberAnswer(e,'met',true,story.ask,story.answer));
   else if(mem.reply==null)story.replies.forEach(([q,a],i)=>options.push(rememberAnswer(e,'reply',i,q,a)));
-  options.push(...heardSceneOptions(e));
+  options.push(...heardSceneOptions(e),...gunrunnerRumour(e));
   const other=residentIntroductions[e.sid];
   if(other && !mem.introduction && S.flags.residentTalk?.[other[0]]?.met)
     options.push(rememberAnswer(e,'introduction',true,other[1],other[2]));
@@ -13644,6 +13650,184 @@ function winterService(e){
     }
     options.push(...winterLocalTopics(e),{t:'До встречи',close:1});return options;
   },'dialog',e);
+}
+
+// Сыч — единственный, кто продаёт оружие. Он кочует между заброшенными местами
+// вдали от волчьих территорий (Хутор и вышку он обходит):
+// в каждом стоит у своего костра несколько часов, потом уходит к следующему.
+// Пока игрок далеко, он существует только как расписание; рядом с лагерем
+// появляется живой человек у огня.
+const gunrunnerStops=[
+  {x:132.4,y:157.2,at:'у Склада'},
+  {x:262,y:194,at:'на Сотом километре'},
+  {x:262,y:326,at:'у трубы под трассой'},
+  {x:176,y:358,at:'у старой водокачки'},
+  {x:140,y:317,at:'на сухом краю болота'}
+];
+const gunrunnerTiming={slot:300,camp:240,restock:2*1440,grudge:3*1440,spawn:62*T,leave:84*T};
+let gunrunnerFire=null,gunrunnerLoaded=false;
+// Цена за патрон: дороже, чем 9×18 у торговцев посёлка, но без наценки за риск на стволы.
+const gunrunnerAmmoPrice={a9:9,a12:15};
+function gunrunnerState(){
+  return S.flags.gunrunner||={inv:{},guns:{},money:0,restockAt:0};
+}
+function gunrunnerSlot(minute=S.min){
+  const n=Math.floor(minute/gunrunnerTiming.slot);
+  return {n,stop:gunrunnerStops[n%gunrunnerStops.length],next:gunrunnerStops[(n+1)%gunrunnerStops.length],
+    camping:minute-n*gunrunnerTiming.slot<gunrunnerTiming.camp};
+}
+// The camp sits on open, firm snow next to the landmark, never on ice, in a swamp or indoors.
+const gunrunnerCamps=new Map();
+function gunrunnerCamp(stop){
+  if(gunrunnerCamps.has(stop))return gunrunnerCamps.get(stop);
+  let camp=null;
+  for(let r=0;r<12*T && !camp;r+=6)for(let k=0;k<Math.max(1,Math.round(r/5));k++){
+    const a=k/Math.max(1,Math.round(r/5))*Math.PI*2+r*.13,x=stop.x*T+Math.cos(a)*r,y=stop.y*T+Math.sin(a)*r;
+    if(winterFloor(x,y) || swampAt(x,y) || basinRadius(x/T,y/T,lakeShape)<1.03 || forestDepth(x,y)>.3)continue;
+    if(!clearFooting(x,y,26) || !clearFooting(x+24,y,14))continue;
+    camp={x,y};break;
+  }
+  gunrunnerCamps.set(stop,camp);return camp;
+}
+function restockGunrunner(state){
+  const inv={},guns={};
+  const gun=(id,low,high)=>{inv[id]=1;guns[id]=[{cond:ri(low,high),mag:0}];};
+  if(chance(.75))gun('w_pm',45,85);
+  if(chance(.5) || !inv.w_pm)gun('w_toz34',40,80);
+  inv.a9=10*ri(2,4);inv.a12=10*ri(1,3);
+  Object.assign(state,{inv,guns,money:Math.max(state.money||0,ri(500,900)),restockAt:S.min+gunrunnerTiming.restock});
+}
+function heroArmed(){return isGun(S.weapon);}
+function gunrunnerStock(e){
+  return Object.keys(e.inv).filter(id=>ITEMS[id] && e.inv[id]>0).map(id=>{
+    if(isGun(id)){
+      const cond=vendorGun(e,id,0).cond;
+      return {id,q:1,c:e.inv[id],cond,p:Math.max(1,purchaseCost(Math.ceil(ITEMS[id].price*cond/100)))};
+    }
+    const q=ITEMS[id].ammo?10:1;
+    return {id,q,c:Math.floor(e.inv[id]/q),cond:null,p:Math.max(1,purchaseCost(q*(gunrunnerAmmoPrice[id]??ITEMS[id].price)))};
+  }).filter(row=>row.c>0);
+}
+function spawnGunrunner(camp,state){
+  const fire={x:camp.x,y:camp.y,field:true,npcCamp:true,flame:S.min+9999,embers:S.min+9999,fuelSpan:60};
+  WORLD_FIRES.push(fire);gunrunnerFire=fire;
+  const e=mkHuman({sid:'gunrunner',name:'Сыч',fac:'loner',x:(camp.x+24)/T,y:(camp.y+3)/T,wpn:'w_toz34',ang:Math.PI});
+  Object.assign(e,{gunrunner:true,inv:state.inv,guns:state.guns,money:state.money,fireRef:fire,home:{x:e.x,y:e.y},hp:110,maxhp:110});
+  ents.push(e);return e;
+}
+function removeGunrunner(e){
+  if(e){const state=gunrunnerState();state.money=e.money;const i=ents.indexOf(e);if(i>=0)ents.splice(i,1);}
+  if(gunrunnerFire){const j=WORLD_FIRES.indexOf(gunrunnerFire);if(j>=0)WORLD_FIRES.splice(j,1);gunrunnerFire=null;}
+  if(S.flags.angry)delete S.flags.angry.gunrunner;
+}
+// Called on load: the live actor is rebuilt from the schedule on the next tick.
+function restoreGunrunner(){
+  gunrunnerFire=null;gunrunnerLoaded=true;
+}
+function tickGunrunner(){
+  // His last fire burns down where he fell; the camp is not rebuilt.
+  if(S.dead.gunrunner){if(gunrunnerFire && !(gunrunnerFire.embers>S.min && dE(P,gunrunnerFire)<gunrunnerTiming.leave))removeGunrunner(null);return;}
+  const state=gunrunnerState(),slot=gunrunnerSlot(),e=ents.find(o=>o.gunrunner && o.alive);
+  // He never camps through a blizzard: the warning sends him off to shelter.
+  const storm=S.flags.blizzard && S.flags.blizzard.stage!=='calm';
+  if(e){
+    state.money=e.money;
+    const seen=dE(e,P)<14*T && los(P.x,P.y,e.x,e.y);
+    if(e.fleeing)return;
+    if(storm){if(seen)sayLine(e,'Метель идёт. Сворачиваюсь, пережду в другом месте.');startGunrunnerLeave(e,false);return;}
+    if(!slot.camping || slot.n!==e.slot){
+      // Time to move on: he packs up and walks off rather than vanishing in front of the player.
+      if(seen){startGunrunnerLeave(e,false);return;}
+      removeGunrunner(e);return;
+    }
+    if(dE(e,P)>gunrunnerTiming.leave && !seen)removeGunrunner(e);
+    return;
+  }
+  // A loaded save may start right at the camp; otherwise he never appears in front of the hero.
+  const loaded=gunrunnerLoaded;gunrunnerLoaded=false;
+  if(storm || !slot.camping || state.goneSlot===slot.n || !P.alive)return;
+  const camp=gunrunnerCamp(slot.stop);
+  if(!camp || dE(P,camp)>gunrunnerTiming.spawn || !loaded && dE(P,camp)<9*T)return;
+  if(S.min>=state.restockAt)restockGunrunner(state);
+  spawnGunrunner(camp,state).slot=slot.n;
+}
+function startGunrunnerLeave(e,hurt){
+  const state=gunrunnerState();
+  state.goneSlot=gunrunnerSlot().n;
+  if(hurt)state.grudgeUntil=S.min+gunrunnerTiming.grudge;
+  const away=Math.atan2(e.y-P.y,e.x-P.x);
+  e.fleeing={x:e.x+Math.cos(away)*30*T,y:e.y+Math.sin(away)*30*T,speed:hurt?128:76};
+  e.tgt=null;e.angry=0;e.wary=0;
+  if(gunrunnerFire && hurt===false){gunrunnerFire.flame=S.min;gunrunnerFire.embers=S.min+20;}
+}
+function gunrunnerAI(e,dt){
+  e.cool-=dt;
+  if(e.reload>0){e.reload-=dt;if(e.reload<=0)e.mag=WP[e.wpn].mag;}
+  if(e.fleeing){
+    const f=e.fleeing;
+    goTo(e,f.x,f.y,f.speed,dt);
+    if(dE(e,P)>22*T || dE(e,P)>12*T && !los(P.x,P.y,e.x,e.y) || dE(e,f)<12)removeGunrunner(e);
+    return;
+  }
+  if(e.angry){
+    // He answers fire, but only long enough to get away.
+    e.fightT=(e.fightT||0)+dt;
+    if(e.fightT>5 || e.hp<e.maxhp*.6){sayLine(e,'Всё, ухожу! Не ходи за мной.');startGunrunnerLeave(e,true);return;}
+    e.tgt=P;aiHuman(e,dt);return;
+  }
+  const state=gunrunnerState(),d=dE(e,P),sees=P.alive && d<9*T && los(e.x,e.y,P.x,P.y);
+  if(sees && state.grudgeUntil>S.min && d<6*T){
+    sayLine(e,'Опять ты. Нам говорить не о чем.');startGunrunnerLeave(e,false);return;
+  }
+  if(sees && heroArmed()){
+    facePoint(e,P,dt);e.aw=1;
+    if(!e.wary){e.wary=.01;sayLine(e,d<5*T?'Стой. Ствол опусти, тогда поговорим.':'Эй! Ствол опусти.');}
+    e.wary+=dt;
+    if(e.wary>9 && d<6*T){sayLine(e,'Ну и ладно. Бывай.');startGunrunnerLeave(e,false);}
+    return;
+  }
+  e.aw=0;
+  if(e.wary){
+    e.wary=Math.max(0,e.wary-dt*2);
+    if(!e.wary && P.alive && d<9*T)sayLine(e,'Вот так лучше. Подходи.');
+  }
+  if(e.talkUntil>S.min || P.alive && d<4*T){facePoint(e,P,dt);return;}
+  if(dE(e,e.home)>6){goTo(e,e.home.x,e.home.y,60,dt);return;}
+  e.ang+=angD(e.ang,Math.atan2(e.fireRef.y-e.y,e.fireRef.x-e.x))*Math.min(1,dt*2);
+}
+// Before the body is searched: the bulk of the stock is hidden away, only pocket goods remain.
+function gunrunnerFalls(e){
+  e.inv={a12:Math.min(6,e.inv.a12||0)};e.guns={};e.money=Math.min(e.money,ri(40,120));
+  const state=gunrunnerState();state.inv={};state.guns={};
+  if(gunrunnerFire){gunrunnerFire.flame=S.min+20;gunrunnerFire.embers=S.min+50;}
+}
+function talkGunrunner(e){
+  const state=gunrunnerState();
+  if(state.grudgeUntil>S.min){sayLine(e,'Проваливай.');return;}
+  if(heroArmed()){sayLine(e,'Сначала убери ствол.');e.wary||=.01;return;}
+  e.talkUntil=S.min+.7;e.ang=Math.atan2(P.y-e.y,P.x-e.x);
+  const mem=talkMemory(e)||{},slot=gunrunnerSlot();
+  const opening=mem.met?'Снова ты. Смотри, что есть.':'Тихо, не шуми. Я Сыч. Стволы, патроны. Деньги вперёд, вопросов не задаю.';
+  dialog({ent:e,n:e.name,grp:'Мародёр',att:'торгует оружием'},[opening],()=>{
+    const options=[{t:'Показывай товар',fn:()=>openTrade(e)}];
+    if(!mem.met)options.push(rememberAnswer(e,'met',true,'Откуда у тебя оружие?',
+      'Где брошено, где хозяину уже не нужно. По заброшкам много чего лежит, если знать, где копать. В посёлках стволами не торгуют: старосты не дают. Вот и хожу сам.'));
+    options.push({t:'Где тебя потом искать?',fn:()=>{
+      say('Через пару часов снимусь. Дальше пойду '+gunrunnerSlot(S.min+gunrunnerTiming.slot).stop.at+'. Хожу по кругу: Склад, Сотый километр, труба под трассой, водокачка, болото. На Хутор и к вышке не суюсь: там волки.');
+    }});
+    options.push({t:'Бывай',close:1});return options;
+  },'dialog',e);
+}
+// Residents have heard of him and point the hero to the camp he is at or heading for.
+function gunrunnerRumour(e){
+  if(e.shoreChild || e.gunrunner || S.dead.gunrunner)return [];
+  const slot=gunrunnerSlot(),key='gunrunner'+slot.n;
+  if(talkMemory(e)?.[key])return [];
+  const place=(slot.camping?slot.stop:slot.next).at;
+  const grudge=gunrunnerState().grudgeUntil>S.min;
+  return [rememberAnswer(e,key,true,'Где достать оружие?',grudge?
+    'У нас стволами не торгуют. Был один, Сыч, по заброшкам ходит. Только говорят, ты с ним поцапался. Теперь он к тебе не выйдет, пока не остынет.':
+    'У нас стволами не торгуют. По заброшкам ходит один, Сыч. Говорят, '+(slot.camping?'сейчас стоит ':'собирался ')+place+'. Ищи дым от костра. И к нему с оружием в руках не подходи: уйдёт.')];
 }
 
 const wolfTerritories=[[67,94],[87,409],[417,409]];
@@ -25119,7 +25303,7 @@ function winterRestore(d){
   delete S.flags.energyUntil;
   iceMotion.delete(P);P.iceGliding=false;
   FIRE.unburnt=!!S.flags.flatStory?.fueled;
-  restoreFieldFires();restoreFinds();winterPeopleRestore();restoreWildlife();
+  restoreFieldFires();restoreFinds();winterPeopleRestore();restoreWildlife();restoreGunrunner();
 
   for(const o of objs)if(o.stash)restoreContainer(o);
   for(const o of objs)if(o.expeditionCrate){
@@ -25219,6 +25403,7 @@ function winterUse(n){
   if(n.k==='slavaTalk' || n.k==='talk' && n.e.sid==='slavaHunter'){talkSlava();return true;}
   if(benchRest || n.k==='sitBench' || n.k==='standBench'){useBench(n);return true;}
   if(n.k==='settlementSurrender' || n.k==='settlementTerms'){settlementParley(n);return true;}
+  if(n.k==='talk' && n.e.gunrunner){talkGunrunner(n.e);return true;}
   if(n.k==='talk' && (n.e.disturbance || n.e.tgt===P || S.flags.winterWanted?.[settlementAt(n.e)])){
     msg('Сейчас с тобой говорить не будут.');return true;
   }
@@ -25335,7 +25520,7 @@ function winterWeather(dt,runDistance=0){
   tickLoosePowder(dt);tickBranchSnow(dt);
   if(P.alive)winterHeatTick(dt,r,runDistance);else coldPuffs.length=0;
   tickHeroPause(dt,runDistance);
-  winterWildTick();cleanExpiredCrates();
+  winterWildTick();cleanExpiredCrates();tickGunrunner();
   WX.wind=.36+.15*Math.sin(S.min*.041)+.09*Math.sin(S.min*.15);
   mixWinterSoundscape(dt,r);
   if(!r && S.min>=(S.flags.frostSoundAt||0)){
