@@ -2359,76 +2359,25 @@ function vnoise(x, y, s) {
 }
 
 /* ===================== предметы и оружие ===================== */
-const DETECTORS = {
-  det_spark: { n: 'Детектор «Искра»', price: 500, w: 0.25, metres: 6 },
-  det_contour: { n: 'Детектор «Контур»', price: 1800, w: 0.45, metres: 15 },
-  det_spectrum: { n: 'Детектор «Спектр»', price: 4500, w: 0.75, metres: 30 }
-};
-const detectorImages = {};
-for (const [id, model] of Object.entries(DETECTORS)) {
-  model.d = 'Радиус поиска ' + model.metres + ' м. Возьми в руки через выбор оружия. Чем ближе артефакт, тем чаще сигнал.';
-  continue;
-}
 const ITEMS = {
-  ...DETECTORS,
   medkit: { n: 'Аптечка', price: 300, heal: 50, w: 0.3, d: '+50 здоровья' },
   bandage: { n: 'Бинт', price: 80, heal: 15, w: 0.1, d: '+15 здоровья' },
-  antirad: { n: 'Антирад', price: 250, rad: 60, w: 0.1, d: '−60 радиации' },
-  energy: { n: 'Энергетик', price: 150, w: 0.35, d: 'На 60 секунд игры расход сил снижается на 35%, восстановление ускоряется на 50%. Вторая банка обновляет время.' },
-  vodka: { n: 'Водка', price: 100, rad: 20, w: 0.6, d: '−20 радиации, −8 сытости. Ненадолго кружится голова.' },
-  bread: { n: 'Хлеб', price: 40, heal: 5, w: 0.3, d: '+5 здоровья' },
+  vodka: { n: 'Водка', price: 100, w: 0.6, d: '−8 сытости. Ненадолго кружится голова.' },
   sausage: { n: 'Колбаса', price: 60, heal: 8, w: 0.4, d: '+8 здоровья' },
   cans: { n: 'Консервы', price: 90, heal: 12, w: 0.5, d: '+12 здоровья' },
-  grenade: { n: 'Граната Ф-1', price: 350, w: 0.6, d: 'Кнопка G или «Граната». Взрыв через полторы секунды' },
-  a9: { n: 'Патроны 9×18', price: 8, ammo: 1, w: 0.01, d: 'Для ПМ и АПС' },
-  a12: { n: 'Дробь 12 калибра', price: 20, ammo: 1, w: 0.04, d: 'Для обреза и ТОЗ-34' },
-  a545: { n: 'Патроны 5,45×39', price: 15, ammo: 1, w: 0.012, d: 'Для АКС-74У' },
-  a762: { n: 'Патроны 7,62×39', price: 18, ammo: 1, w: 0.016, d: 'Для АКМС' },
-  w_aps: { n: 'АПС', price: 2100, weapon: 1, w: 1.05, d: 'Автоматический пистолет. При удержании спуска стреляет очередью.' },
+  a9: { n: 'Патроны 9×18', price: 8, ammo: 1, w: 0.01, d: 'Для ПМ.' },
+  a12: { n: 'Дробь 12 калибра', price: 20, ammo: 1, w: 0.04, d: 'Для ТОЗ-34.' },
   w_toz34: { n: 'ТОЗ-34', price: 2700, weapon: 1, w: 3.1, d: 'Длинная охотничья двустволка. Дробь ложится плотнее, чем у обреза.' },
-  w_akms: { n: 'АКМС', price: 6200, weapon: 1, w: 3.3, d: 'Автомат со складным прикладом. Пуля мощнее, чем у АКС-74У, но патроны тяжелее.' },
   w_pm: { n: 'ПМ', price: 600, weapon: 1, w: 0.8 },
-  w_obrez: { n: 'Обрез', price: 1200, weapon: 1, w: 1.9 },
-  w_aksu: { n: 'АКС-74У', price: 4500, weapon: 1, w: 2.7 },
   ar_jacket: { n: 'Кожаная куртка', price: 300, armor: 0.1, w: 3 },
-  ar_bandit: { n: 'Бандитская куртка', price: 900, armor: 0.2, w: 4 },
-  ar_zarya: { n: 'Комбинезон «Заря»', price: 6000, armor: 0.4, w: 5 },
-  art_medusa: { n: 'Артефакт «Медуза»', sell: 700, w: 0.5, d: 'Рождается в гравитационных аномалиях' },
-  art_bengal: { n: 'Артефакт «Бенгальский огонь»', sell: 900, w: 0.5, d: 'Рождается в электрических аномалиях' },
-  art_blood: { n: 'Артефакт «Кровь камня»', sell: 800, w: 0.5, d: 'Спёкшийся красноватый ком' },
-  tail: { n: 'Хвост слепого пса', sell: 80, w: 0.2, d: 'Трофей, торговец берёт' },
-  tentacle: { n: 'Щупальца кровососа', sell: 450, w: 0.5, d: 'Трофей, учёные за такое хорошо платят' },
-  fuse: { n: 'Предохранитель', sell: 0, w: 0.2, quest: 1, d: 'Для деревенского генератора. Квестовый предмет.' },
-  fuel: { n: 'Канистра с бензином', sell: 0, w: 5, quest: 1, d: 'Топливо для деревенского генератора. Квестовый предмет.' },
-  hoof: { n: 'Копыто кабана', sell: 150, w: 0.7, d: 'Трофей, торговец берёт' },
-  engraved_pm: {n:'Наградной ПМ Лиса',quest:1,w:0.73,d:'На рукояти пластинка с фамилией. Вернуть Лису.'},
   guitar:{n:'Акустическая гитара',w:1.8,price:750,d:'Потёртая шестиструнка. Возьми её в руки и сядь у костра, чтобы выбрать песню или перебор.'},
-  damaged_pda: {n:'Разбитый КПК',quest:1,w:0.26,d:'Найден в сером рюкзаке у грузовика.'},
-  post_case: {n:'Кейс с документами',quest:1,w:1.2,d:'Доставить Сидоровичу.'},
-  restored_pda: {n:'Восстановленный КПК',quest:1,w:0.26,d:'В памяти сохранилась запись Стрелка.'},
-  flash: { n: 'Флешка Шустрого', quest: 1, w: 0, d: 'Отдать Сидоровичу' }
 };
-const ARTFX = { art_medusa: 'На поясе: радиация копится вдвое медленнее и уходит сама', art_bengal: 'На поясе: защита +5%, электра бьёт вдвое слабее', art_blood: 'На поясе: понемногу лечит, но слегка фонит' };
 const WP = {
   knife: { n: 'Нож', melee: 1, dmg: 34, rate: 0.5, range: 26, pref: 0 },
-  w_aps: { n: 'АПС', ammo: 'a9', mag: 20, dmg: 19, rate: 0.13, spread: 0.065, range: 465, reload: 1.75, snd: 'p', pref: 175, auto: 1 },
   w_toz34: { n: 'ТОЗ-34', ammo: 'a12', mag: 2, dmg: 22, pellets: 7, rate: 0.19, spread: 0.095, range: 395, reload: 2.15, snd: 's', pref: 150 },
-  w_akms: { n: 'АКМС', ammo: 'a762', mag: 30, dmg: 22, rate: 0.115, spread: 0.073, range: 660, reload: 2.6, snd: 'r', pref: 285, auto: 1 },
   w_pm: { n: 'ПМ', ammo: 'a9', mag: 8, dmg: 22, rate: 0.24, spread: 0.04, range: 520, reload: 1.4, snd: 'p', pref: 200 },
-  w_obrez: { n: 'Обрез', ammo: 'a12', mag: 2, dmg: 23, pellets: 7, rate: 0.16, spread: 0.16, range: 300, reload: 1.9, snd: 's', pref: 110 },
-  w_aksu: { n: 'АКС-74У', ammo: 'a545', mag: 30, dmg: 17, rate: 0.095, spread: 0.06, range: 620, reload: 2.3, snd: 'r', pref: 280, auto: 1 },
-  grenade: { n: 'Граната', melee: 1, toss: 1, dmg: 110, rate: 1, range: 0, pref: 0 }   // выбирается в ячейке оружия, «Огонь» бросает
 };
 const WORDER = ['knife','w_pm','w_toz34'];
-const STOCK = [
-  {id:'guitar',q:1,p:ITEMS.guitar.price},
-  ...Object.entries(DETECTORS).map(([id, model]) => ({ id, q: 1, p: model.price })),
-  { id: 'medkit', q: 1, p: 300 }, { id: 'bandage', q: 1, p: 80 }, { id: 'antirad', q: 1, p: 250 }, { id: 'vodka', q: 1, p: 100 }, { id: 'energy', q: 1, p: 150 },
-  { id: 'bread', q: 1, p: 40 }, { id: 'sausage', q: 1, p: 60 }, { id: 'cans', q: 1, p: 90 }, { id: 'grenade', q: 1, p: 350 },
-  { id: 'a9', q: 20, p: 160 }, { id: 'a12', q: 10, p: 200 }, { id: 'a545', q: 30, p: 450 },
-  { id: 'w_pm', q: 1, p: 600 }, { id: 'w_obrez', q: 1, p: 1200 }, { id: 'w_aksu', q: 1, p: 4500 }, { id: 'ar_zarya', q: 1, p: 6000 },
-  { id: 'a762', q: 30, p: 540 }, ...['w_aps', 'w_toz34', 'w_akms'].map(id => ({id, q: 1, p: ITEMS[id].price}))
-];
 const LONER_NAMES = ['Костя Шнурок', 'Лёха Компас', 'Витя Ржавый', 'Саня Глухарь', 'Миха Полтора', 'Дима Чайник', 'Гена Сова', 'Тоха Барсук',
   'Жора Кирпич', 'Паша Тихий', 'Вадик Гвоздь', 'Стас Маяк', 'Юра Седло', 'Боря Шуруп', 'Рома Леший', 'Ваня Копчёный'];
 const BANDIT_NAMES = ['Кастет', 'Фикса', 'Хриплый', 'Зуб', 'Мокрый', 'Косой', 'Штырь', 'Барыга', 'Клещ', 'Бубен', 'Жало', 'Гвоздила'];
@@ -2664,19 +2613,18 @@ const LOC = {}; LOCATIONS.forEach(l => { LOC[l.id] = l; });
 /* Первая копия каждого ствола использует поля старых сохранений и боевой системы.
    В запасе хранятся только дополнительные экземпляры, каждый со своим магазином. */
 const PACK_CELLS = 48, PACK_KG = 1.2, KNIFE_KG = .3;
-const carryLimit = (armor = S.armor) => armor === 'ar_zarya' ? 50 : 35;
+const carryLimit = () => 35;
 const isGun = id => !!ITEMS[id]?.weapon;
 // Earlier winter saves already included the knife as permanent equipment.
 function hasKnife(){return S.flags?.hasKnife!==false;}
 function defaultWeapon(){return hasKnife()?'knife':'hands';}
 function footprint(id) {
   if(id==='guitar')return [3,1];
-  if (id === 'w_aksu' || id === 'w_obrez') return [3,1];
   if (kitSlot(id) === 'sidearm') return [2,1];
-  if (id === 'w_toz34' || id === 'w_akms') return [4,1];
+  if (id === 'w_toz34') return [4,1];
   return ITEMS[id]?.armor ? [2,2] : [1,1];
 }
-const stackLimit = id => ITEMS[id]?.ammo ? 60 : isGun(id) || id==='guitar' || DETECTORS[id] || ITEMS[id]?.armor ? 1 : 5;
+const stackLimit = id => ITEMS[id]?.ammo ? 60 : isGun(id) || id==='guitar' || ITEMS[id]?.armor ? 1 : 5;
 const KIT_LABELS = {sidearm:'Пистолет', primary:'Основное', ...(false)};
 function kitSlot(id) {
   return id === 'w_pm' ? 'sidearm' : id==='w_toz34'?'primary':null;
@@ -2739,11 +2687,11 @@ function packCells(inv, stowing, incoming) {
     return total + w*h*Math.ceil(Math.max(0,n-wornCount(id)+(id===stowing?1:0)-(incoming?.has(id)?1:0))/stackLimit(id));
   },0);
 }
-function primaryGun(id) { return {cond:S.cond?.[id] ?? 80, mag:S.mag[id] || 0, sights:S.flags.sights?.[id]||0}; }
+function primaryGun(id) { return {cond:S.cond?.[id] ?? 80, mag:S.mag[id] || 0}; }
 function gunCopy(id,index) {
   return index ? S.flags.spareGuns?.[id]?.[index-1] || {cond:80,mag:0} : primaryGun(id);
 }
-function setPrimary(id,gun) { S.cond[id]=gun.cond; S.mag[id]=gun.mag; (S.flags.sights ||= {})[id]=gun.sights||0; }
+function setPrimary(id,gun) { S.cond[id]=gun.cond; S.mag[id]=gun.mag; }
 function spareList(id) {
   const lists=S.flags.spareGuns ||= {};
   const guns=lists[id] ||= [];
@@ -2766,7 +2714,7 @@ function repairCopies(copies,condition) {
     else S.cond[id]=condition;
   }
 }
-function loadedMass(id,gun) { return gun ? (ITEMS[WP[id].ammo]?.w || 0)*gun.mag + ((gun.sights&1?1:0)+(gun.sights&2?1:0))*.18 : 0; }
+function loadedMass(id,gun) { return gun ? (ITEMS[WP[id].ammo]?.w || 0)*gun.mag : 0; }
 function weight() {
   let kg=PACK_KG+(hasKnife()?KNIFE_KG:0);
   for (const [id,n] of Object.entries(S.inv)) {
@@ -2806,7 +2754,7 @@ function removePacked(id,n=1,index=cnt(id)-1) {
     const spares=spareList(id);
     if (index) spares.splice(index-1,1);
     else if (spares.length) setPrimary(id,spares.pop());
-    if (cnt(id)===1) { delete S.cond[id]; delete S.mag[id]; if(S.flags.sights)delete S.flags.sights[id]; }
+    if (cnt(id)===1) { delete S.cond[id]; delete S.mag[id]; }
   }
   take(id,n); return gun;
 }
@@ -2878,7 +2826,7 @@ function darkness() {
   return 0;
 }
 function clockStr(m) { m = Math.floor(m === undefined ? S.min : m); const p = x => (x < 10 ? '0' : '') + x; return p(Math.floor(m / 60) % 24) + ':' + p(m % 60) + ' · день ' + (Math.floor(m / 1440) + 1); }
-const def = () => (ITEMS[S.armor] ? ITEMS[S.armor].armor : 0) + (beltCount('art_bengal') ? 0.05 : 0);
+const def = () => (ITEMS[S.armor] ? ITEMS[S.armor].armor : 0);
 
 let MSGS = [];
 function msg(t, k) { MSGS.push({ t: t, k: k || '', life: 6 }); if (MSGS.length > 5) MSGS.shift(); }
@@ -3018,7 +2966,7 @@ const FAC_N = { loner: 'Одиночки', bandit: 'Бандиты', army: 'Во
 const nameI = { loner: 0, bandit: 3 };
 function rollInv(fac) {
   const inv = {};
-  ['bandage', 'sausage', 'bread', 'vodka', 'cans'].forEach(i => { if (ITEMS[i] && chance((FOOD[i] ? .16 : .3)*rules().loot)) inv[i] = 1; });
+  ['bandage', 'sausage', 'vodka', 'cans'].forEach(i => { if (ITEMS[i] && chance((FOOD[i] ? .16 : .3)*rules().loot)) inv[i] = 1; });
   if (chance((fac === 'army' ? 0.5 : 0.25)*rules().loot)) inv.medkit = 1;
   return inv;
 }
@@ -3038,8 +2986,6 @@ function mkHuman(d) {
     wounded: d.wounded, fireRef: d.localFire || (d.fire === 2 ? FIRE2 : FIRE),
     seed: Math.floor(Math.random() * 1e6), path: null, pi: 0, idleT: rnd(1, 5), trip: null };
   e.protectedResident=!!protectedResident;e.defendsSettlement=defender;e.settlementLeader=d.residentRole==='leader';e.shoreChild=child;
-  if (d.sid==='dump_scale') { e.inv={antirad:4,energy:3,bandage:5,cans:4,a12:14}; e.money=1800; }
-  if (d.sid==='lz_barman') {e.inv={guitar:1,energy:8,bread:6,cans:5,vodka:4,bandage:3};e.money=2200;}
   e.maxhp = e.hp;
   if (e.sit) e.ang = Math.atan2(e.fireRef.y - e.y, e.fireRef.x - e.x);
   return e;
@@ -3634,23 +3580,17 @@ function kill(e, src,loud=false,attackWitnesses) {
     bulletin('Одиночки убили бандита по кличке ' + e.name + '.');
   }
 }
-const MUTANT_TROPHIES = {dog:'tail', boar:'hoof', sucker:'tentacle'};
 function dropBody(e,identified=false,dry=false) {
   const loot = {};
-  const trophy = MUTANT_TROPHIES[e.kind];
   if(e.species){loot[e.species==='wolf'?'wolfHide':'deerHide']=1;if(e.species==='deer')loot.antler=1;}
-  else if (trophy) loot[trophy] = 1;
   else if (e.kind==='human') Object.assign(loot,winterBodyPockets(e));
   else {
     if (e.money) loot.money = e.money;
     Object.keys(e.inv || {}).forEach(k => loot[k] = e.inv[k]);
     if(loot.matches && !chance(.2))delete loot.matches;
     const W = WP[e.wpn];
-    if (W && W.ammo) { loot[W.ammo] = (loot[W.ammo] || 0) + supplyCount((W.ammo === 'a545' || W.ammo === 'a762') ? ri(15, 35) : W.ammo === 'a12' ? ri(3, 8) : ri(6, 14)); loot[e.wpn] = (loot[e.wpn] || 0)+1; }
-    if (e.fac === 'army' && chance(0.3)) loot.grenade = 1;
-    if (e.sid === 'boss') { loot.ar_bandit = 1; loot.grenade = 2; }
+    if (W && W.ammo) { loot[W.ammo] = (loot[W.ammo] || 0) + supplyCount(W.ammo === 'a12' ? ri(3, 8) : ri(6, 14)); loot[e.wpn] = (loot[e.wpn] || 0)+1; }
   }
-  if (e.kind === 'human' && (e.fac === 'loner' || e.fac === 'bandit') && chance(0.3)) loot.__tip = 1;
   const body = { ...{sid:e.sid,species:e.species,dry,cover:S.flags.snowTrackCover,deathSpot:{x:e.x,y:e.y}}, k: 'body', x: e.x, y: e.y, ang: e.ang, fac: e.fac, kind: e.kind, name: e.name, seed: e.seed || 1, loot: loot, guns:e.guns, wcond:e.wcond, t: S.min };
   if(e.species && e.gait)body.ang=e.gait.heading;
   // Младший остаток визуального seed хранит расцветку и после загрузки тела.
@@ -4148,7 +4088,6 @@ function playerFire() {
   const W = WP[S.weapon];
   if (!W || P.cool > 0 || P.reload > 0) return;
   if(!W.melee)settleWinterDraw();
-  if (W.toss) { P.cool = W.rate; throwNade(); if (!has('grenade')) setTimeout(() => { if (S.weapon === 'grenade') { S.weapon = 'knife'; } }, 300); return; }
   if (W.melee) {
     P.cool=W.rate;
     if(S.weapon==='knife')beginWinterKnife();
@@ -4187,14 +4126,12 @@ function setWeapon(w) {
   if (slot) S.flags.kit[slot] = w;
   if (S.weapon !== w) {releaseFireStick();stopPlayingGuitar();P.knifeSwing=null;}
   S.weapon = w;
-  P.detD = Infinity; P.detT = 0;
   P.reload = 0; P.cool = 0.25; P.jam = 0;
 }
 function useItem(id) {
   {const used=winterConsume(id);if(used!==null)return used;}
   const it = ITEMS[id];
-  if (id==='antirad') return false;
-  if (!has(id) || (it.heal === undefined && it.rad === undefined)) return false;
+  if (!has(id) || it.heal === undefined) return false;
   take(id, 1);
   if(id==='vodka'){S.food=Math.max(0,S.food-8);S.flags.dizzyUntil=S.min+35;}
   if (it.heal) P.hp = clamp(P.hp + it.heal, 1, 100);
@@ -4220,7 +4157,7 @@ function quickHeal() {
   if (P.medT > 0) return;
   P.medT = 1;
   if (S.bleed > 0 && P.hp > 60 && useItem('bandage')) return;
-  if (!useItem('medkit') && !useItem('bandage')) msg('Нечем лечиться. Аптечки и бинты продаёт Сидорович.');
+  if (!useItem('medkit') && !useItem('bandage')) msg('Нечем лечиться. Аптечки и бинты продают в посёлках.');
 }
 /* фонарик: ночью светит конусом; выключенный — почти темнота вокруг, зато тебя хуже видно издалека */
 function toggleTorch() { S.torch = S.torch === false; switchHeroLight(); }
@@ -4263,9 +4200,6 @@ function solidPx(x, y, skipFences = false) {
   if (!inb(tx, ty) || SOLID[map[ty * MW + tx]]) return true;
   if(propCells.get(ty*MW+tx)?.some(p=>touchesProp(p,{x,y,r:0}))) return true;
   return objs.some(o => o.solid && !(skipFences && o.k === 'fence') && x > o.x && x < o.x + o.w && y > o.y && y < o.y + o.h);
-}
-function throwNade() {
-  return;
 }
 function explode(n) {
   play('boom', n.x, n.y); shake(dst(n.x, n.y, P.x, P.y) < 400 ? 9 : 2);
@@ -4518,7 +4452,7 @@ function updateFocusAim(dt,mx,my,W){
   }
   const desired=P.lock?bearingTo(P.lock):dir;
   P.ang+=clamp(angD(P.ang,desired),-9*dt,9*dt);
-  P.aimRay=sightInstalled(S.weapon)?shotTrace(P,P.ang,W):null;
+  P.aimRay=null;
   if(!press)return;
   press.elapsed+=dt;
   if(press.elapsed>=.18 && (!press.fired || W.auto) && P.cool<=0 && P.reload<=0){
@@ -4566,7 +4500,7 @@ function updatePlayerAim(dt,mx,my) {
   P.ang+=IN.touch ? clamp(delta,-9*dt,9*dt) : delta;
   const aligned=Math.abs(angD(P.ang,desired))<.025;
   if (aligned) P.ang=desired;
-  if (gun && (IN.touch || sightInstalled(S.weapon))) {
+  if (gun && IN.touch) {
     P.aimRay=shotTrace(P,P.ang,W);
     if (!P.lock && P.aimRay.best && hostile(P,P.aimRay.best) && targetInSight(P.aimRay.best,W)) P.lock=P.aimRay.best;
   }
@@ -4630,9 +4564,6 @@ function updatePlayer(dt) {
   else if(layingFire?.kind || bodyGrip || bodySearch){P.aimRay=null;P.lock=null;}
   else if(seated){P.aimRay=null;P.lock=null;}
   else updatePlayerAim(dt, mx, my);
-  // радиация и артефакты
-  const blood=beltCount('art_blood');
-  if(blood) P.hp=Math.min(100,P.hp+0.3*blood*dt);
   // подсветка тайника/артефакта
   const near = findInteract();
   G.near = near;
@@ -4686,12 +4617,6 @@ function findInteract() {
     if(o.k==='body'&&o.species){
       const id=Object.keys(o.loot)[0];if(id&&dE(P,o)<42&&clearNPCShot(P,o))cand(dE(P,o),{k:'carve',o,label:S.weapon==='knife'?'Снять трофей · '+ITEMS[id].n:'Для разделки нужен нож'});continue;
     }
-    if (o.k === 'body' && MUTANT_TROPHIES[o.kind]) {
-      const trophy=MUTANT_TROPHIES[o.kind], d=dE(P,o);
-      if (o.loot[trophy] && d<42 && clearNPCShot(P,o))
-        cand(d,{k:'carve',o,label:S.weapon==='knife'?'Срезать трофей · '+ITEMS[trophy].n:'Для разделки нужен нож'});
-      continue;
-    }
     if (o.k === 'body' && (o.kind==='human' || Object.keys(o.loot).length)) { const d = dst(P.x, P.y, o.x, o.y); if (d < 42) cand(d, { k: 'loot', o: o, label: 'Обыскать: ' + o.name }); }
     if(o.stash && (!o.looted || o.k==='roomFitting') && o.k!=='crate'){
       const x=o.x+o.w/2,y=o.y+o.h/2,d=dst(P.x,P.y,x,y);
@@ -4702,14 +4627,13 @@ function findInteract() {
       }
     }
   }
-  const cn = cacheNear(); if (cn) cand(dst(P.x, P.y, cn.x, cn.y), { k: 'loot', o: cn, label: 'Открыть тайник' });
   winterInteractChoices(cand);
   if(ground?.length>1 && (best.k==='takeFind' || best.k==='groundItem'))
     return {k:'groundPile',items:ground,label:'Осмотреть · '+pickGroups(ground).size};
   return best;
 }
 function carveMutant(o) {
-  const id = o.species?Object.keys(o.loot)[0]:MUTANT_TROPHIES[o.kind];
+  const id = o.species && Object.keys(o.loot)[0];
   if (!id || !o.loot[id] || !objs.includes(o) || dE(P,o)>=42 || !clearNPCShot(P,o)) return;
   if (S.weapon !== 'knife') { msg('Возьми нож в руки.', 'say'); return; }
   const error = receiveError(id,1);
@@ -4963,22 +4887,8 @@ function drawHouseRoof(g, h, i, scale) {
   if(g===ctx)drawFreshSkin(g,ROOFS[i],(h.x*T-3)*scale,(h.y*T-3)*scale,(h.w*T+10)*scale,(h.h*T+10+(h.porchDepth||0))*scale,true);
 }
 function drawPlayerAim() {
-  const ray=P.aimRay, lock=P.lock;
+  const lock=P.lock;
   ctx.save();
-  if (ray && sightInstalled(S.weapon)) {
-    const muzzle=muzzlePoint(P,P.ang);
-    const along=(muzzle.x-P.x)*ray.ca+(muzzle.y-P.y)*ray.sa;
-    if (along<ray.t) {
-      const dx=P.x+ray.ca*ray.t-muzzle.x, dy=P.y+ray.sa*ray.t-muzzle.y;
-      const length=Math.hypot(dx,dy);
-      if (length>0) {
-        const visible=rayWall(muzzle.x,muzzle.y,dx/length,dy/length,length);
-        ctx.strokeStyle=(sightInstalled(S.weapon)&2) || P.shotFlash>0 ? '#e66c52' : 'rgba(244,240,224,.84)';
-        ctx.setLineDash([4/Z,4/Z]);ctx.lineWidth=1.35/Z;ctx.beginPath();ctx.moveTo(muzzle.x,muzzle.y);
-        ctx.lineTo(muzzle.x+dx*visible/length,muzzle.y+dy*visible/length);ctx.stroke();
-      }
-    }
-  }
   ctx.setLineDash([]);
   if (lock?.alive && focusGun()) {
     const radius=(lock.species==='deer'?24:lock.r+5),arm=5/Z;
@@ -5093,8 +5003,7 @@ function drawHumanBody(e, g) {
   if (lk.pack) { g.fillStyle = lk.pack; g.fillRect(-12, -6, 6, 12); }
   // оружие и руки
   if (!e.sit) {
-    if (e === P && DETECTORS[S.weapon]) drawHeldDetector(g, S.weapon, 10, 4);
-    else if (e===P && (S.weapon==='hands' || S.weapon==='guitar')) { /* bare hands below */ }
+    if (e===P && (S.weapon==='hands' || S.weapon==='guitar')) { /* bare hands below */ }
     else if (W.melee) { g.fillStyle = '#9a9a92'; g.fillRect(10, 4, 9, 2); }
     else { const len = W.auto ? 20 : W.pellets ? 17 : 11; g.fillStyle = '#1e1e1c'; g.fillRect(6, -1.5, len, 3.5); if (W.auto) g.fillRect(10, 1, 3, 5); }
     g.fillStyle = shade(lk.coat, 0.85);
@@ -5232,7 +5141,6 @@ function render() {
       ctx.restore();
     }
   }
-  drawCaches();
   for (const n of nades) { ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.arc(n.x, n.y, 3, 0, 6.28); ctx.fill(); ctx.fillStyle = '#3d4a30'; ctx.beginPath(); ctx.arc(n.x, n.y - n.z * 0.15, 4, 0, 6.28); ctx.fill(); }
   fieldFireOverlay(inView);
   const vis = ents.filter(e => (e.alive || (e===P && deathT>0)) && inView(e.x, e.y, 30)).sort((a,b)=>winterActorDepth(a)-winterActorDepth(b));
@@ -5612,26 +5520,12 @@ function drawBubbles(inView) {
   drawResidentCaption(inView);return;
 }
 
-/* ===================== выживание: кровь, голод, износ, присед, детектор, тайники, ранги ===================== */
-const FOOD = { bread: 25, sausage: 35, cans: 45 };
-const CACHES = [
-  { x: 6.5, y: 60.5, loot: { money: 350, medkit: 1, a9: 20 } }, { x: 45.5, y: 47.5, loot: { a545: 40, antirad: 1 } },
-  { x: 108.5, y: 100.5, loot: { grenade: 2, cans: 2, money: 200 } }, { x: 21.5, y: 25.5, loot: { art_blood: 1, vodka: 1 } },
-  { x: 112.5, y: 40.5, loot: { a12: 16, bandage: 3, money: 500 } }, { x: 52.5, y: 98.5, loot: { ar_bandit: 1, sausage: 2 } }
-];
+/* ===================== выживание: кровь, голод, износ ===================== */
+const FOOD = { sausage: 35, cans: 45 };
 function survDefaults() {
   if (S.food === undefined) S.food = 90;
   if (S.bleed === undefined) S.bleed = 0;
-  S.cond = S.cond || { w_pm: 85, w_obrez: 75, w_aksu: 80 };
-  S.caches = S.caches || {};
-}
-function revealCache(fromName, idx) {
-  const free = CACHES.map((c, i) => i).filter(i => !S.caches[i]);
-  if (!free.length) return;
-  const i = idx != null && free.includes(idx) ? idx : free[ri(0, free.length - 1)];
-  S.caches[i] = 1;
-  const c = CACHES[i];
-  bulletin('В КПК ' + (fromName ? fromName : 'покойника') + ' нашлись координаты тайника. Метка на карте.');
+  S.cond = S.cond || { w_pm: 85 };
 }
 const cond = id => (S.cond[id] === undefined ? 80 : S.cond[id]);
 function wearAndJam(id) {
@@ -5640,10 +5534,6 @@ function wearAndJam(id) {
   const c = cond(id);
   if (c < 65 && chance((65 - c) / 500)) { P.jam = 1; play('jam'); msg('Заклинило! ' + (IN.touch ? 'Жми «Перезар.»,' : 'Жми R,') + ' чтобы передёрнуть.', 'bad'); return true; }
   return false;
-}
-function activeDetectorRange() {
-  const model = S && DETECTORS[S.weapon];
-  return model && has(S.weapon) && P.alive ? model.metres * T / 1.5 : 0;
 }
 function survival(dt) {
   survDefaults();
@@ -5659,35 +5549,6 @@ function survival(dt) {
     if (P.bleedT <= 0) { P.bleedT = 0.6; decals.push({ x: P.x + rnd(-6, 6), y: P.y + rnd(-6, 6), r: rnd(1.5, 3), a: 0.7 }); }
   }
   if (P.hp<=0) { kill(P,S.bleed>0?'bleeding':'hunger');return; }
-  const range = activeDetectorRange();
-  P.detD = Infinity;
-  if (range) for (const a of arts) {
-    const distance = dE(P, a);
-    if (distance <= range && distance < P.detD) P.detD = distance;
-  }
-  if (Number.isFinite(P.detD)) {
-    P.detT = (P.detT || 0) - dt;
-    if (P.detT <= 0) {
-      const fraction = P.detD / range;
-      play('beep', undefined, undefined, 1.3 - 0.8 * fraction);
-      P.detT = 0.12 + 1.2 * fraction;
-    }
-  } else P.detT = 0;
-  // тайники рядом
-}
-function cacheNear() {
-  let best = null, bd = 44;
-  for (const o of objs) if (o.k === 'cache' && S.caches[o.cacheId] === 1 && Object.keys(o.loot).length) { const d = dst(P.x, P.y, o.x, o.y); if (d < bd && los(P.x,P.y,o.x,o.y)) { bd = d; best = o; } }
-  return best;
-}
-function drawCaches() {
-  for (const o of objs) {
-    if (o.k !== 'cache' || S.caches[o.cacheId] !== 1 || !Object.keys(o.loot).length) continue;
-    if (ART) { artCache(o); continue; }
-    ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(o.x + 2, o.y + 4, 9, 5, 0, 0, 6.28); ctx.fill();
-    ctx.fillStyle = '#5a4a30'; ctx.beginPath(); ctx.ellipse(o.x, o.y, 8, 7, 0, 0, 6.28); ctx.fill();
-    ctx.fillStyle = '#3a2e1c'; ctx.fillRect(o.x - 2, o.y - 9, 4, 4);
-  }
 }
 
 /* ===================== графика деревни B: текстуры и спрайты из пакета ===================== */
@@ -5879,10 +5740,6 @@ function drawPorch(g, door, eave, ground) {
   g.fillStyle = '#53493e'; g.fillRect(left, front-1, width, 3);
   g.fillStyle = '#998a75'; g.fillRect(left, front-1, width, 1);
   g.restore();
-}
-function artCache(o) {
-  ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(o.x + 2, o.y + 4, 9, 5, 0, 0, 6.28); ctx.fill();
-  ART.draw(ctx, 'stash', o.x, o.y, 16, 14);
 }
 /* пакет C1 (графика Кордона от GPT): дополняет и заменяет материалы и спрайты деревни; #c1-off — прежняя графика */
 const C1 = !!(window.C1_MANIFEST && !/c1-off/.test(location.hash));
@@ -6186,8 +6043,7 @@ function drawInv2() {
     dv.appendChild(el('div', 'nm', it.n + (isGun(id) && cnt(id)>1?' · '+(copy+1)+' из '+cnt(id):'')));
     const rows = el('div', 'cmp');
     const line = (k, v, d) => { const r = el('div', 'cr'); r.appendChild(el('span', 'ck', k)); r.appendChild(el('span', 'cv', v)); if (d) r.appendChild(el('span', 'cd ' + (d > 0 ? 'up' : 'dn'), (d > 0 ? '+' : '') + d)); rows.appendChild(r); };
-    if (DETECTORS[id]) line('Радиус поиска', it.metres + ' м');
-    else if (WP[id]) {
+    if (WP[id]) {
       const W = WP[id], C = WP[S.weapon], same = S.weapon === id && !copy;
       line('Урон', W.dmg + (W.pellets ? '×' + W.pellets : ''), same || !C ? 0 : Math.round(W.dmg * (W.pellets || 1) - C.dmg * (C.pellets || 1)));
       if (isGun(id)) {
@@ -6218,11 +6074,10 @@ function drawInv2() {
     if (description) dv.appendChild(el('div', 'ds lite', description));
     const row = el('div', 'btnrow');
     const slotKey=kitSlot(id), mounted=slotKey && kitItem(slotKey)===id && !copy;
-    moduleControls(id,copy,row);
     if (slotKey && !mounted) row.appendChild(btn('go','В слот',()=>{
       mountGear(id,copy,false); panel.copy=0; refresh();
     }));
-    if ((id==='guitar' || WP[id] || DETECTORS[id]) && (S.weapon !== id || copy)) row.appendChild(btn('go','Взять в руки',()=>{
+    if ((id==='guitar' || WP[id]) && (S.weapon !== id || copy)) row.appendChild(btn('go','Взять в руки',()=>{
       if (slotKey) mountGear(id,copy,true); else setWeapon(id);
       panel.copy=0; refresh();
     }));
@@ -6271,26 +6126,18 @@ function drawInv2() {
 
 /* ---------- торговля: две сетки + корзина обмена + итог + подтверждение ----------
    выбор кладёт вещь в предложение, ничего не списывается до «Подтвердить». Закрытие окна отменяет предложение. */
-/* состояние оружия у продавца задано заранее и видно до сделки: у Сидоровича новое (100%), у сталкера — своё, 55–85% */
-const TRADER_WCOND = 100;
+/* состояние оружия у продавца задано заранее и видно до сделки: у жителя своё, 55–85% */
 function stockCond(e, id) {
   if (!WP[id] || WP[id].melee) return null;
-  if (!e) return TRADER_WCOND;
+  if (!e) return 100;
   e.wcond = e.wcond || {}; if (e.wcond[id] == null) e.wcond[id] = ri(55, 85); return e.wcond[id];
-}
-function merchantRisk(){
-  if(S.rep<=-30)return 1.35;
-  if(S.rep<=-15)return 1.18;
-  const recent=(S.flags.unsolvedDeaths||[]).filter(t=>S.min-t<1440);
-  return recent.length>=2?1.10:1;
 }
 function tradeStock(e) {
   if(e?.service)return serviceStock(e).filter(row=>!isGun(row.id));
   if (e) return Object.keys(e.inv).filter(id => ITEMS[id] && e.inv[id]>0 && !(winterWorkwear[id] || isGun(id))).map(id => ({
     id,q:1,p:Math.max(purchaseCost((itemBasePrice(id) ?? ITEMS[id].sell ?? 1)*gearRetail(id)*(S.rep>=20?1.1:1.3)),sellPrice(id,false)+1),c:e.inv[id],cond:isGun(id)?vendorGun(e,id,0).cond:null
   }));
-  const stock=STOCK.filter(s=>ITEMS[s.id] && !isGun(s.id));
-  return stock.map(s=>({...s,p:purchaseCost(s.p*gearRetail(s.id)*merchantRisk()),c:99,cond:isGun(s.id)?TRADER_WCOND:null}));
+  return [];
 }
 function sellUnit(id) { return ITEMS[id].ammo ? Math.min(10, cnt(id)) : 1; }
 function vendorGun(e,id,offset) {
@@ -6313,12 +6160,8 @@ function sellWhy(id, e, o) {
   if (kitSlot(id) && kitItem(kitSlot(id))===id) return id===S.weapon?'в руках':'в слоте';
   if (id === S.armor) return 'надето';
   if (beltCount(id)) return 'пояс';
-  if (refusesTrophy(e,id)) return 'только торговцам';
   if (e && it.armor) return 'не берёт';
   return null;
-}
-function refusesTrophy(e,id){
-  return e && e.fac!=='trader' && e.sid!=='lz_barman' && Object.values(MUTANT_TROPHIES).includes(id);
 }
 function gearRetail(id){
   if(!isGun(id) && !ITEMS[id]?.armor)return 1;
@@ -6327,7 +6170,7 @@ function gearRetail(id){
 function sellable(id, e) {
   if(e?.sid==='baseMedic'&&!['medkit','bandage'].includes(id))return 0;
   const it = ITEMS[id]; if (!it || it.quest || !(S.inv[id] > 0)) return 0;
-  if ((e && it.armor) || refusesTrophy(e,id)) return 0;
+  if (e && it.armor) return 0;
   return Math.max(0,cnt(id)-wornCount(id)-(id==='guitar' && S.weapon===id?1:0));
 }
 function offerSum(e) {
@@ -6531,7 +6374,7 @@ const B1_PNG = window.ART_B1_PNG || {};
 const B2 = { png: window.ART_ITEMS_B2 || {}, size: window.ART_ITEMS_B2_SIZE || {} };
 function b1Icon(id) {
   const src = B2.png[id] || B1_PNG[id]; if (!src) return null;
-  const sz = B2.size[id] || (id === 'ar_zarya' ? [64, 96] : [64, 64]);
+  const sz = B2.size[id] || [64, 64];
   const im = document.createElement('img'); im.src = src; im.alt = ''; im.draggable = false;
   im.className = 'b1ic' + (sz[1] > sz[0] ? ' tall' : '');
   return im;
@@ -6697,29 +6540,19 @@ const GLOVE_FRAMES = {
 const G8_WALK = ['walk_left','walk_pass_left','walk_right','walk_pass_right'];
 // Move the dominant hand, then place the supporting palm along the item.
 const HELD_POSES = {
-  w_aps:   { side:0.65, forward:2.4 },
   w_toz34: { side:0.25, forward:-0.6, support:9.2, turn:0.50 },
-  w_akms:  { side:0.2, forward:-0.8, support:8.6, turn:0.52 },
   knife:   { side:-1.0, forward:0.6 },
-  w_pm:    { side:0.7, forward:2.6 },
-  w_obrez: { side:0.4, forward:0.0, support:6.2, turn:0.44 },
-  w_aksu:  { side:0.2, forward:-0.6, support:8.0, turn:0.51 },
-  grenade: { side:-0.4, forward:-0.3 }
+  w_pm:    { side:0.7, forward:2.6 }
 };
 const HELD_SPRITES = {
-  w_aps:   {file:'assets/field/hand_w_aps.svg', width:3.6, grip:.22},
   w_toz34: {file:'assets/field/hand_w_toz34.svg', width:3.5, grip:.31},
-  w_akms:  {file:'assets/field/hand_w_akms.svg', width:4.0, grip:.36},
   knife:   {file:'assets/g8/hand_knife.webp',   width:2.35, grip:.32},
-  w_pm:    {file:'assets/g8/hand_w_pm.webp',     width:3.9,  grip:.23},
-  w_obrez: {file:'assets/g8/hand_w_obrez.webp',  width:4.5,  grip:.32},
-  w_aksu:  {file:'assets/g8/hand_w_aksu.webp',  width:3.65, grip:.36},
-  grenade: {file:'assets/g8/hand_grenade.webp', width:4.3,  grip:.25}
+  w_pm:    {file:'assets/g8/hand_w_pm.webp',     width:3.9,  grip:.23}
 };
 function frameWeapon(e, id, W, grip) {
   const gait = gaitOf(e);
   const pose = e.campRise != null ? 'idle' : e.crouch ? 'crouch' : gait.moving ? G8_WALK[gait.phase] : 'idle';
-  const skin = g3Skin(e), mount = HELD_POSES[id] || HELD_POSES.grenade, coords = GLOVE_FRAMES[pose];
+  const skin = g3Skin(e), mount = HELD_POSES[id] || HELD_POSES.w_pm, coords = GLOVE_FRAMES[pose];
   const dy = skin === 'bandit' ? -1.5 : skin === 'army' ? -0.8 : 0;
   const right = [coords[0],coords[1]+dy], left = [coords[2],coords[3]+dy];
   const turn = mount.turn || 0, cos = Math.cos(turn), sin = Math.sin(turn);
@@ -6749,18 +6582,18 @@ const G3 = { on: !/g3-off|b1-off/.test(location.hash), pack: window.ART_SHARED |
 })();
 const G3_READY = () => G3.on && G3.ready;
 
-/* кожа тела: игрок в «Заре» — zarya, иначе базовое тело своей группировки; Сидорович — временно loner */
+/* кожа тела: базовое тело своей группировки */
 function g3Skin(e) {
   if (e.kind === 'dog' || e.kind === 'boar' || e.kind === 'sucker') return e.kind;
   if(e.sid==='wolf')return 'zarya';
-  if (e === P) return S.armor === 'ar_zarya' ? 'zarya' : S.armor === 'ar_bandit' ? 'bandit' : 'loner';
+  if (e === P) return 'loner';
   return { loner: 'loner', bandit: 'bandit', army: 'army', trader: 'loner' }[e.fac] || 'loner';
 }
 /* фаза шага — от пройденного пути; путь и таймер обновляются в update (g7Tick), отрисовка только читает */
 /* временный слой оружия (до атласа стволов): рисуется в южной системе координат тела, +y — вперёд */
 const G3W = {
-  w_aps: { len: 12, w: 3.3 }, w_toz34: { len: 23, w: 3.4 }, w_akms: { len: 22, w: 3.7, mag: 1 },
-  w_pm: { len: 11, w: 3.2 }, w_obrez: { len: 17, w: 3.6 }, w_aksu: { len: 21, w: 3.6, mag: 1 }, knife: { len: 9, w: 2, blade: 1 }, grenade: {len: 0, w: 3.8, toss: 1} };
+  w_toz34: { len: 23, w: 3.4 },
+  w_pm: { len: 11, w: 3.2 }, knife: { len: 9, w: 2, blade: 1 } };
 // точка хвата в кадре (уточнена по рукам idle/walk/crouch; см. отчёт)
 /* дуло для выстрела/вспышки — та же геометрия, что и у слоя оружия (gg7.js: weaponLocal → localToWorld) */
 function g3Muzzle(e, ang) { return g7Muzzle(e, ang); }
@@ -6935,7 +6768,7 @@ const GAIT = new WeakMap(), BODYFX = new WeakMap();
 function rigSkin(e) {
   if (e.kind !== 'human' || e.sid === 'sid') return null;
   if(e.sid==='wolf')return 'zarya';
-  if (e === P) return S.armor === 'ar_zarya' ? 'zarya' : S.armor === 'ar_bandit' ? 'bandit' : 'loner';
+  if (e === P) return 'loner';
   return { bandit: 'bandit', army: 'army' }[e.fac] || 'loner';
 }
 /* риг рисует человека: стоя/шагом/присев/сидя. Ранение — нарисованный кадр G3, плен — кадр G6 */
@@ -6977,8 +6810,8 @@ function g7PoseFrame(skin, pose) {
 /* ---------- единая геометрия оружия: хват, цевьё и дуло в южных локальных координатах тела ---------- */
 function weaponLocal(e,id=e===P?S.weapon:e.wpn) {
   if(e.protectedResident && !(e.defendsSettlement && e.tgt) || e.shoreChild || e.sid==='fisher' && !e.tgt)return null;
-  const W = G3W[id] || (DETECTORS[id] && { len: 5 }); if (!W) return null;
-  const grip = kitSlot(id) === 'sidearm' || id === 'knife' || id === 'grenade' || DETECTORS[id] ? 'one' : 'two';
+  const W = G3W[id]; if (!W) return null;
+  const grip = kitSlot(id) === 'sidearm' || id === 'knife' ? 'one' : 'two';
   const seated = e.sit && !(e.campRise > 0.75);
   if (!G3_READY() || !e.alive || seated || e.wounded || e.captive) return null;
   if (motionSkin(e)) return motionWeapon(e,id,W,grip);
@@ -6989,7 +6822,7 @@ function localToWorld(e, ang, lat, fwd) {
   return { x: e.x + Math.sin(ang) * lat + Math.cos(ang) * fwd, y: e.y - Math.cos(ang) * lat + Math.sin(ang) * fwd };
 }
 function g7Muzzle(e, ang) {
-  const w = weaponLocal(e); if (!w || DETECTORS[w.id] || w.W.blade || w.W.toss) return null;
+  const w = weaponLocal(e); if (!w || w.W.blade || w.W.toss) return null;
   const tip = localToWorld(e, ang, w.muzzle[0], w.muzzle[1]);
   const motion = (w.pose || w.articulated) && e.campRise == null && actorFrameMotion(e,gaitOf(e).moving);
   if (motion) {
@@ -6999,13 +6832,6 @@ function g7Muzzle(e, ang) {
   return tip;
 }
 /* слой оружия: рукоять в main, ствол вдоль +y до muzzle. Тот же объект w, что и для дула */
-function drawHeldDetector(g, id, x, y) {
-  const image = detectorImages[id];
-  if (image.complete && image.naturalWidth) {
-    g.save(); g.translate(x,y); g.rotate(Math.PI);
-    g.drawImage(image,-5,-8,10,10); g.restore();
-  }
-}
 const heldSpriteTints=new WeakMap();
 function heldSpriteTint(sprite){
   let tinted=heldSpriteTints.get(sprite);
@@ -7026,7 +6852,6 @@ function drawWeaponLocal(c2, w) {
 }
 function paintHeldSprite(c2,w) {
   const W = w.W, x = w.main[0], y = w.main[1];
-  if (DETECTORS[w.id]) { drawHeldDetector(c2,w.id,x,y); return; }
   {
     const shape = HELD_SPRITES[w.id], sprite = packImage(shape.file);
     if (sprite) {
@@ -7239,8 +7064,8 @@ function motionReload(e,id){
 function motionWeapon(e,id,W,grip){
   const g=GAIT.get(e) || motionIdle, re=motionReload(e,id);
   const draw=e===P?0:g.swap||0,ready=g.ready||0;
-  let x=(id==='w_obrez'?-3.7:0)+(grip==='two'?-2.2:-3)+(grip==='two'?.6:0)*ready-2*draw;
-  let y=(id==='w_obrez'?4:0)+(grip==='two'?4.5:8)+ready*2.4-re*2.5-draw*5+(DETECTORS[id]?3:0);
+  let x=(grip==='two'?-2.2:-3)+(grip==='two'?.6:0)*ready-2*draw;
+  let y=(grip==='two'?4.5:8)+ready*2.4-re*2.5-draw*5;
   const support=HELD_POSES[id]?.support||6;
   const firing=e===P ? IN.tapShot || IN.fire || IN.btnFire || e.cool>0 : e.flash>0 || e.tgt?.alive && e.cool>0;
   let carryAngle=grip==='two' && !firing ? (1-ready)*.65 : 0;
@@ -7626,13 +7451,6 @@ function paintMotionHuman(target,e,opacity){
     }
   }
   if(hearth?.light)paintMatchLight(target,hearth,hands[0]);
-  if(w?.id==='w_obrez' && !wrist && !pause && !shared){
-    // The stock can cross the hood during a turn or reload. The hood is above the hands.
-    target.save();target.translate(door?.shift||0,lean+breath+.85*tuck+2.3*(door?.push||0));target.rotate(torsoTurn);
-    target.scale(torsoWidth*.95,.91-.045*tuck-low*.12);
-    target.translate(0,art.neckY);target.rotate(g.look||0);
-    target.drawImage(art.head,-11.7,-13.4-art.neckY,23.4,26);target.restore();
-  }
   target.restore();return true;
 }
 
@@ -7689,9 +7507,6 @@ function recordContents(o){
   }else if(o.stash){
     S.flags['contents_'+o.stash]={...o.loot}; o.looted=empty;
     if(empty) S.flags['st_'+o.stash]=1;
-  }else if(o.k==='cache'){
-    S.flags['cache_contents_'+o.cacheId]={...o.loot};
-    if(empty) S.caches[o.cacheId]=2;
   }
 }
 function breakCrate(o,impactAngle=P.ang){
@@ -7868,7 +7683,7 @@ function drawGroundItems(o) {
     const {id,dx,dy}=drop, {x,y}=groundPosition(o,drop);
     const frame=G3.pack?.manifest.items?.[id];
     const winterImage=fieldFindImage(id);
-    const im=winterImage || detectorImages[id] || lesserSprites[id] || (frame && packImage(frame.file));
+    const im=winterImage || lesserSprites[id] || (frame && packImage(frame.file));
     ctx.save(); ctx.translate(x-dx*remaining,y-dy*remaining-5*Math.sin(Math.PI*flight));
     if (G.near?.drop===drop) {
       ctx.strokeStyle='rgba(234,207,143,.85)'; ctx.lineWidth=1.2; ctx.beginPath();
@@ -8997,31 +8812,6 @@ function soundSettings(nav,back){
   nav.append(btn('','Назад',back));
 }
 
-const compatibleRifle=id=>id==='w_aksu'||id==='w_akms';
-const sights=[{bit:1,id:'optic_module',name:'Оптический прицел',price:1200},{bit:2,id:'laser_module',name:'Лазерный целеуказатель',price:1800}];
-for(const mod of sights)ITEMS[mod.id]={n:mod.name,price:mod.price,w:.18,d:'Модуль для АКС-74У и АКМС. Устанавливается в рюкзаке.'};
-function sightInstalled(id){return compatibleRifle(id) && primaryGun(id).sights;}
-function moduleControls(id,index,row){
-  if(!compatibleRifle(id))return;
-  for(const mod of sights){
-    const gun=gunCopy(id,index),mounted=!!(gun.sights & mod.bit);
-    const b=btn('wide',mod.name+' · '+(mounted?'снять':has(mod.id)?'установить':'пусто'),()=>{
-      if(!cnt(id) || index>=cnt(id))return;
-      const current=gunCopy(id,index);
-      if(mounted!==!!(current.sights&mod.bit))return;
-      if(mounted){
-        const cells=packCells({...S.inv,[mod.id]:cnt(mod.id)+1});
-        if(cells>PACK_CELLS){panel.hint='Освободи ячейку в рюкзаке.';refresh();return;}
-        addPacked(mod.id,1);
-      }else if(has(mod.id))take(mod.id,1);else return;
-      const changed={...current,sights:(current.sights||0)^mod.bit};
-      if(index)spareList(id)[index-1]=changed;else setPrimary(id,changed);
-      refresh();
-    },!mounted && !has(mod.id));
-    row.appendChild(b);
-  }
-}
-
 function ageRemains(){
   for(let i=objs.length-1;i>=0;i--){
     const o=objs[i];if((o.k!=='body' && o.k!=='bones') || o.kind==='sack')continue;
@@ -9069,7 +8859,7 @@ function drawFlyingCrow(c){
   g.beginPath();g.ellipse(0,0,4.5,1.8,0,0,7);g.ellipse(3.8,-.2,1.6,1.4,0,0,7);g.fill();
   g.beginPath();g.moveTo(4.8,-.8);g.lineTo(7,.1);g.lineTo(4.8,.5);g.fill();g.restore();
 }
-function reloadSound(id,rounds=2){return WP[id]?.ammo==='a12'?(rounds===1?'loadShellOne':'loadShell'):compatibleRifle(id)?'loadRifle':'loadPistol';}
+function reloadSound(id,rounds=2){return WP[id]?.ammo==='a12'?(rounds===1?'loadShellOne':'loadShell'):'loadPistol';}
 
 let campAct=null,campDelay=18,campIndex=0,radioAudio=null,playerSong=null;
 function stopPlayingGuitar(){
@@ -9383,10 +9173,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
 function sv(tag, attrs, text) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text !== undefined) e.textContent = text; return e; }
 function icon(id) { const s = sv('svg', { 'class': 'ic', viewBox: '0 0 24 24', 'aria-hidden': 'true' }); s.appendChild(sv('use', { href: '#' + id })); return s; }
 function btn(cls, text, fn, dis) { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', e => { e.stopPropagation(); fn(); }); if (dis) b.disabled = true; return b; }
-const ICON = { knife: 'i-knife', w_pm: 'i-pm', w_obrez: 'i-obrez', w_aksu: 'i-aksu', medkit: 'i-medkit', bandage: 'i-bandage', antirad: 'i-antirad',
-  vodka: 'i-vodka', bread: 'i-bread', sausage: 'i-sausage', cans: 'i-cans', grenade: 'i-grenade', a9: 'i-ammo', a12: 'i-ammo', a545: 'i-ammo', a762: 'i-ammo',
-  ar_jacket: 'i-jacket', ar_bandit: 'i-jacket', ar_zarya: 'i-suit', art_medusa: 'i-art', art_bengal: 'i-art', art_blood: 'i-art', tail: 'i-tail', tentacle: 'i-tail', flash: 'i-flash', damaged_pda: 'i-map', restored_pda: 'i-map', post_case: 'i-pack' };
-const ICOL = { art_medusa: '#dc9330', art_bengal: '#7fb0c4', art_blood: '#d64541', medkit: '#9db264', bandage: '#9db264', antirad: '#9db264', flash: '#7fb0c4' };
+const ICON = { knife: 'i-knife', w_pm: 'i-pm', medkit: 'i-medkit', bandage: 'i-bandage',
+  vodka: 'i-vodka', sausage: 'i-sausage', cans: 'i-cans', a9: 'i-ammo', a12: 'i-ammo', ar_jacket: 'i-jacket' };
+const ICOL = { medkit: '#9db264', bandage: '#9db264' };
 function itemIcon(id) {
   if(id==='relayRadio')return salvageIcon(id);
   if(id==='storyPlate')return storyPlateImage();
@@ -9395,7 +9184,7 @@ function itemIcon(id) {
     const coat=winterCoatId(id);
     if(coat)return workwearIcon(winterWorkwear[coat]);
   }
-  if(winterSupplies[id]&&district.images[id==='wood'?'firewood':id])return salvageIcon(id==='wood'?'firewood':id); if(salvageGoods[id])return salvageIcon(id); if(id==='engraved_pm')id='w_pm'; if(id==='energy' && lesserSprites.energy){const im=lesserSprites.energy.cloneNode(false);im.className='b1ic tall';im.alt='';return im;} if (detectorImages[id]) return detectorImages[id].cloneNode(false); const g = g3Icon(id); if (g) return g; const b = b1Icon(id); if (b) return b; const i = icon(ICON[id] || 'i-pack'); if (ICOL[id]) i.style.color = ICOL[id]; return i; }
+  if(winterSupplies[id]&&district.images[id==='wood'?'firewood':id])return salvageIcon(id==='wood'?'firewood':id); if(salvageGoods[id])return salvageIcon(id); const g = g3Icon(id); if (g) return g; const b = b1Icon(id); if (b) return b; const i = icon(ICON[id] || 'i-pack'); if (ICOL[id]) i.style.color = ICOL[id]; return i; }
 const FCOL = { loner: '#d9c25a', bandit: '#a79cc4', army: '#6fa35c', mutant: '#d64541', trader: '#7fb0c4' };
   function hash(s) { var h = 7; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h; }
   function avatar(name, fac) {
@@ -9528,7 +9317,7 @@ function repairOffer() {
 /* ---------- торговля ---------- */
 function openTrade(e) {
   if(e?.fac==='loner' && S.rep<=-15){say('За товаром иди к торговцу. Я с тобой дел не веду.');return;}
-  openPanel('trade', e ? 'Торг: ' + e.name : 'Торг: Сидорович');
+  openPanel('trade', 'Торг: ' + e.name);
   panel.e = e; refresh(); pbody.scrollTop = 0;
 }
 function sellPrice(id,toNpc=false) {
@@ -9538,9 +9327,8 @@ function sellPrice(id,toNpc=false) {
 }
 function openLoot(o) {
   if(o.k==='roomFitting')recordContents(o);
-  if (o.loot.__tip) { delete o.loot.__tip; revealCache(o.name); }
   if (o.k === 'crate') return;
-  openPanel('loot', o.k === 'cache' || o.k === 'hiding' ? 'Тайник' : o.k === 'safe' ? 'Сейф' : 'Обыск: ' + o.name); panel.o = o;
+  openPanel('loot', o.k === 'hiding' ? 'Тайник' : o.k === 'safe' ? 'Сейф' : 'Обыск: ' + o.name); panel.o = o;
   gearSound('search',searchSoundFor(o));inspectContainer(o);
   ov.classList.add('winter-kit','body-pockets');
     ptitle.replaceChildren(el('small','pocket-heading','Обыск'),document.createTextNode(o.name || ptitle.textContent));
@@ -9717,9 +9505,7 @@ const mini = $('mini'), mctx = mini.getContext('2d');
 /* крупные силуэты оружия для панели (свои, упрощённые) */
 const WSG = '<defs><linearGradient id="wm" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a5a58"/><stop offset=".5" stop-color="#2a2a29"/><stop offset="1" stop-color="#141414"/></linearGradient><linearGradient id="ww" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b8632e"/><stop offset="1" stop-color="#6a3012"/></linearGradient></defs>';
 const WSIL = {
-  w_aksu: '<svg viewBox="0 0 120 44">' + WSG + '<path d="M3 13l26-2v3.5L9 20v4H3z" fill="none" stroke="url(#wm)" stroke-width="2.6" stroke-linejoin="round"/><path d="M28 9h46v11H28z" fill="url(#wm)"/><path d="M33 7h30v2H33z" fill="#3a3a39"/><path d="M74 10.5h19v7.5H74z" fill="url(#ww)"/><path d="M93 12.5h15v3H93z" fill="url(#wm)"/><path d="M107 11h8v6h-8z" fill="url(#wm)"/><path d="M57 20h9c1 7 4 12 9 17l-8 4c-6-6-9-13-10-21z" fill="url(#ww)"/><path d="M41 20h8l-2.5 14h-7.5z" fill="#2a1a12"/><path d="M49 20c1 4 3 5 7 4" fill="none" stroke="#2a2a29" stroke-width="1.6"/></svg>',
   w_pm: '<svg viewBox="0 0 120 44">' + WSG + '<path d="M34 10h54v10H34z" fill="url(#wm)"/><path d="M36 20h34l-4 4H52l-3 15H37l1-13z" fill="url(#wm)"/><path d="M38 23h10l-2 14h-8z" fill="#3a2418"/><path d="M52 24c1 4 4 6 9 5" fill="none" stroke="#2a2a29" stroke-width="1.6"/><path d="M40 12h44v1.5H40z" fill="#6a6a68"/></svg>',
-  w_obrez: '<svg viewBox="0 0 120 44">' + WSG + '<path d="M40 11h72v4.5H40zM40 15.5h72V20H40z" fill="url(#wm)"/><path d="M26 10h16v12H26z" fill="url(#wm)"/><path d="M6 19c8-3 14-6 21-8v11c-5 3-10 7-15 11l-6-3z" fill="url(#ww)"/><path d="M42 20h20v4H42z" fill="url(#ww)"/><path d="M30 22c1 4 3 5 7 4" fill="none" stroke="#2a2a29" stroke-width="1.6"/></svg>',
   knife: '<svg viewBox="0 0 120 44">' + WSG + '<path d="M44 17l58-4c6 0 10 3 12 7-4 2-8 3-14 3H44z" fill="#b9bcbd"/><path d="M44 17l58-4c6 0 10 3 12 7H44z" fill="#dfe2e2"/><path d="M38 11h6v20h-6z" fill="url(#wm)"/><path d="M12 15h26v11H12c-3 0-5-2-5-5.5S9 15 12 15z" fill="#2a2420"/><path d="M16 15v11M22 15v11M28 15v11" stroke="#3e352e" stroke-width="1.4"/></svg>'
 };
 const H = { hp: $('hpb'), hpv: $('hpv'), fd: $('fdb'), fdv: $('fdv'), radv: $('radv'), sBleed: $('s-bleed'), sBleedN: $('s-bleedn'), sRad: $('s-rad'), wcn: $('wcn'), wcb: $('wcb'), det: $('det'), st: $('stb'), stv: $('stv'), belt: $('belt'), clock: $('clock'), money: $('money'),
@@ -9748,7 +9534,7 @@ function hud(dt) {
   updateWinterBalance(S.money);
   const bs = S.belt.join(',');
   if (H.belt.dataset.v !== bs) { H.belt.dataset.v = bs; H.belt.textContent = ''; S.belt.forEach(a => { const sp = el('span'); sp.appendChild(itemIcon(a)); H.belt.appendChild(sp); }); }
-  const empty=S.weapon==='hands', detector = DETECTORS[S.weapon], W = detector || (S.weapon==='guitar' && {n:ITEMS.guitar.n,melee:true}) || WP[S.weapon] || {n:'Руки свободны',melee:true};
+  const empty=S.weapon==='hands', W = (S.weapon==='guitar' && {n:ITEMS.guitar.n,melee:true}) || WP[S.weapon] || {n:'Руки свободны',melee:true};
   if (lastW !== S.weapon) {
     lastW=S.weapon;
     H.wico.replaceChildren();
@@ -9764,18 +9550,16 @@ function hud(dt) {
       else if(WSIL[S.weapon])H.wico.innerHTML=WSIL[S.weapon];
       else H.wico.appendChild(icon(ICON[S.weapon]));
     }
-    H.wn.textContent=detector ? W.n.replace('Детектор ','') : W.n;
+    H.wn.textContent=W.n;
     $('wpnbox').setAttribute('aria-label',W.n+'. Сменить оружие');
   }
   $('wpnbox').classList.toggle('hands-free',empty);
   $('wpnbox').classList.toggle('rel', P.reload > 0);
   H.am.textContent = '';
   const cd = W.melee ? 100 : Math.round(S.cond[S.weapon] == null ? 100 : S.cond[S.weapon]);
-  $('wpnbox').classList.toggle('mel', !!W.melee || !!detector);   // нож и граната: без полосы состояния, одна подпись
-  H.wcn.textContent = W.melee || detector ? '' : 'Состояние: ' + cd + '%'; H.wcb.style.width = cd + '%'; H.wcb.parentNode.className = 'cb' + (cd < 35 ? ' bad' : cd < 65 ? ' mid' : '');
-  if (detector) H.am.textContent = Number.isFinite(P.detD) ? Math.round(P.detD / T * 1.5) + ' м' : 'Поиск';
-  else if (W.toss) H.am.textContent = '× ' + cnt('grenade');
-  else if (W.melee) H.am.textContent = empty || S.weapon==='guitar'?'':'∞';
+  $('wpnbox').classList.toggle('mel', !!W.melee);   // нож: без полосы состояния, одна подпись
+  H.wcn.textContent = W.melee ? '' : 'Состояние: ' + cd + '%'; H.wcb.style.width = cd + '%'; H.wcb.parentNode.className = 'cb' + (cd < 35 ? ' bad' : cd < 65 ? ' mid' : '');
+  if (W.melee) H.am.textContent = empty || S.weapon==='guitar'?'':'∞';
   else { H.am.appendChild(document.createTextNode(String(S.mag[S.weapon] || 0))); H.am.appendChild(el('small', '', ' / ' + cnt(W.ammo))); if (P.reload > 0) H.am.appendChild(el('div', 'rl', 'перезарядка')); else if (W.pellets) H.am.appendChild(el('div','chambers',(S.mag[S.weapon]||0)===2?'● ●':S.mag[S.weapon]?'● ○':'○ ○')); }
   briefTask();
   const message = radioQueue[0];
@@ -9846,8 +9630,7 @@ addEventListener('keydown', e => {
     const equipped=kitItem(kitSlot(keyWeapon));
     if (keyWeapon==='knife') setWeapon('knife');
     else if (equipped===keyWeapon || (keyWeapon==='w_pm' && equipped) ||
-             (keyWeapon==='w_obrez' && WP[equipped]?.pellets) ||
-             (keyWeapon==='w_aksu' && WP[equipped]?.auto)) setWeapon(equipped);
+             (keyWeapon==='w_toz34' && WP[equipped]?.pellets)) setWeapon(equipped);
   }
   if (k === 'KeyC' || k === 'ControlLeft') { P.crouch = !P.crouch; }
   if (k === 'KeyI' || k === 'Tab') { e.preventDefault(); openPanel('inv', 'Рюкзак'); refresh(); }
@@ -10260,13 +10043,11 @@ const winterSupplies={
   deerHide:['Оленья шкура',155,1.6,'Трофей. Можно продать.'],
   antler:['Рог оленя',115,.7,'Трофей. Можно продать.']
 };
-const retiredWinterItems=new Set(['bread','energy','post_case','engraved_pm','optic_module','laser_module',
-  ...Object.keys(DETECTORS), 'grenade',
-  ...Object.keys(ITEMS).filter(id=>(ITEMS[id].weapon && !['w_pm','w_toz34'].includes(id)) || (ITEMS[id].ammo && !['a9','a12'].includes(id)))
-]);
+// Items of the old game that early winter saves may still hold. Load cleans them out.
+const retiredWinterItems=new Set(['bread','energy','antirad','grenade','post_case','engraved_pm','optic_module','laser_module',
+  'det_spark','det_contour','det_spectrum','a545','a762','w_aps','w_akms','w_obrez','w_aksu','ar_bandit','ar_zarya',
+  'art_medusa','art_bengal','art_blood','tail','tentacle','fuse','fuel','hoof','damaged_pda','restored_pda','flash']);
 function registerSurvival(){
-  for(const id of retiredWinterItems){delete ITEMS[id];delete FOOD[id];delete WP[id];delete DETECTORS[id];}
-  ITEMS.a9.d='Для ПМ.';
   for(const [id,[n,price,w,d]] of Object.entries(winterSupplies))ITEMS[id]={n,price,w,d};
   Object.assign(FOOD,{sausage:25,cans:40,tea:10,coffee:5});
   for(const id of Object.keys(FOOD))if(ITEMS[id]){ITEMS[id].heal=0;if(!winterSupplies[id])ITEMS[id].d='Сытость +'+FOOD[id]+'%.';}
@@ -12594,18 +12375,17 @@ function searchSoundFor(o){
 }
 // The surface the hand actually touches can be packaging, e.g. a box of rounds.
 const groundMaterials={
-  Metal:['medicalCase','knife','grenade','buckle','wire','fuel','engraved_pm','optic_module','laser_module'],
+  Metal:['medicalCase','knife','buckle','wire'],
   Tin:['cans','tea','coffee'],
   Wood:['wood','guitar'],
-  Small:['matches','flash','fuse'],
+  Small:['matches'],
   Paper:['money','candle'],
-  Case:['medkit','antirad','damaged_pda','restored_pda','antler','hoof','art_blood','art_medusa','art_bengal'],
+  Case:['medkit','antler'],
   Glass:['vodka']
 };
 function groundItemMaterial(id){
   if(isGun(id))return 'Metal';
   if(ITEMS[id]?.ammo)return 'Ammo';
-  if(DETECTORS[id])return 'Case';
   for(const [material,items] of Object.entries(groundMaterials))if(items.includes(id))return material;
   return 'Soft';
 }
@@ -12999,8 +12779,8 @@ function updatePackCare(dt){
 // Screen-space gestures sampled from the existing reload clock. Drawing never moves ammunition.
 function winterReloadPose(e,id){
   if(!(e.reload>0) || (e===P && e.fieldReloadId!==id))return null;
-  const shotgun=id==='w_obrez'||id==='w_toz34';
-  if(!shotgun && id!=='w_pm' && id!=='w_aps')return null;
+  const shotgun=id==='w_toz34';
+  if(!shotgun && id!=='w_pm')return null;
   const progress=clamp(1-e.reload/(WP[id].reload*(e===P?1:1.2)),0,1);
   const ease=(a,b)=>groundEase((progress-a)/(b-a));
   const hold=ease(0,.20)*(1-ease(.78,1));
@@ -13093,13 +12873,8 @@ function winterKnifePose(w,a){
 const WINTER_HANDOFF=.84;
 const winterWeaponMount={
   w_toz34: {x:-3.5,y:-7.7,tilt:-.37,width:19.5},
-  w_obrez: {x:-3.5,y:-8.1,tilt:-.28,width:13.8},
-  w_akms:  {x:-3.6,y:-8.3,tilt:-.24,width:18.6},
-  w_aksu:  {x:-3.4,y:-8.1,tilt:-.26,width:15.3},
   w_pm:    {x:-9.0,y:1.4,tilt:1.83,width:6.0},
-  w_aps:   {x:-9.0,y:1.4,tilt:1.83,width:6.7},
-  knife:   {x:8.9,y:1.6,tilt:1.45,width:6.5},
-  grenade: {x:7.8,y:-3.6,tilt:-.22,width:3.8}
+  knife:   {x:8.9,y:1.6,tilt:1.45,width:6.5}
 };
 function paintWinterProfile(g,id,mount){
   const im=district.images['worn_'+id];
@@ -13112,11 +12887,7 @@ function paintWornWeapon(g,id,motion){
   const slung=kitSlot(id)==='primary';
   g.save();g.translate(m.x,m.y+(slung?(motion?.rollY||0)*.62:0));
   g.rotate(m.tilt+(slung?(motion?.slingAngle||0):0));
-  if(id==='grenade'){
-    const im=packImage(HELD_SPRITES.grenade.file);
-    if(im)g.drawImage(im,-1.9,-2.6,m.width,5.2);
-    beam(g,-1.9,.6,1.8,.6,1.05,'#524a35');
-  }else{
+  {
     g.save();g.shadowColor='rgba(21,16,12,.86)';g.shadowOffsetY=1.2;g.shadowBlur=.9;
     paintWinterProfile(g,id,m);g.restore();
     if(kitSlot(id)==='primary'){
@@ -14657,7 +14428,7 @@ function visibleFinds(inView){
 // Longest dimension on the ground, in world pixels. Selection still uses the reach of the hand.
 const fieldSizes={medicalCase:30,wood:20,matches:5.5,buckle:6,wire:9,candle:8,a9:8,bandage:8,medkit:12,
   sausage:12,cans:8,tea:12,coffee:12,money:10,lining:18,antler:16,wolfHide:28,deerHide:33,
-  w_pm:9,w_aps:11,w_obrez:17,w_aksu:20,w_toz34:26,w_akms:24};
+  w_pm:9,w_toz34:26};
 function fieldItemSize(id){return fieldSizes[id] || (isGun(id)?22:12);}
 // Each strip starts in its original position on the lid. The settled layout
 // depends only on the crate site, so loading a save leaves the boards in place.
@@ -20717,8 +20488,6 @@ const winterWorkwear = {
 function winterCoatId(id){
   if (winterWorkwear[id]) return id;
   // Old slots keep their equipment stats and display a winter garment.
-  if (id==='ar_bandit') return 'ar_work_brown';
-  if (id==='ar_zarya') return 'ar_vatnik_ink';
   return null;
 }
 function registerWinterWorkwear(){
@@ -21113,7 +20882,7 @@ function updateWinterColdPose(g,dt,moving){
   g.warmReach=mode==='fire'?blend*clamp((70-warmth)/8,0,1):0;
 }
 function winterSupportHand(w,g,reload,x,y){
-  const long=w.grip==='two',pistol=!w.W.blade && !w.W.toss && !DETECTORS[w.id] && !long;
+  const long=w.grip==='two',pistol=!w.W.blade && !w.W.toss && !long;
   const hold=long?1:pistol?g.ready:0;
   const palm=long?w.support:w.main;
   x=lerp(x,palm[0]+(long ? .6 : 1.8),hold);
@@ -25420,7 +25189,7 @@ function makeDistrict(){
   makeBase();makePumpingStation();makeWesternSites();makeHamlet();setupWinterDoors();
   Object.assign(FIRE,district.fire);Object.assign(FIRE2,district.heaters[0]);Object.assign(LESSER_FIRE,FIRE);
   WORLD_FIRES.splice(0,WORLD_FIRES.length,FIRE,shoreFire,stationHallFire);
-  rads.length=ANOM0.length=CACHES.length=0;
+  rads.length=ANOM0.length=0;
   makeAtlasProps();
   supplyBox(408.52*T,284.83*T,'berezki-canteen',{cans:1,bandage:2});
   makeWinterSalvage();
@@ -25496,7 +25265,6 @@ function winterRestore(d){
       }
     }
     for(const id of retiredWinterItems)delete record[id];
-    delete record.antirad;
     for(const value of Object.values(record))if(value && typeof value==='object')cleanStock(value);
   }
   cleanStock(S);
@@ -26222,8 +25990,6 @@ async function bootBerezki(){
   ITEMS.relayRadio={n:'Передатчик',quest:1,w:.35,d:'Полевой передатчик Степыча. Места установки отмечены в пейджере.'};
   ITEMS.storyPlate={n:'Бронепластина',quest:1,w:1,d:'Награда Степыча. Техник на военной базе сможет установить её в куртку.'};
   ITEMS.medicalCase={n:'Кейс с медикаментами',quest:1,w:1.2,d:'Заказ для тёти Тамары из соседней пятиэтажки.'};
-  ITEMS.vodka.d='−8 сытости. Ненадолго кружится голова.';
-  ARTFX.art_medusa='На поясе: без эффекта';ARTFX.art_blood='На поясе: понемногу лечит';
   installWinterHud();
   FAC_N.player=FAC_N.loner='Выживальщики';registerWinterWorkwear();
   const saveData=loadSave();winterRestore(saveData||winterNew('normal'));
