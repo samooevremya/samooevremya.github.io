@@ -3996,20 +3996,41 @@ function aiDog(e, dt) {
       wolfGrowl(e,dE(e,t)<reach+26);
       e.barkT=rnd(3,5);
     }
-    if(!canStrike(e,t,reach)){
+    // Погоня волка: на виду он целится в саму добычу с упреждением по её ходу,
+    // не тормозит, пока догоняет, и за убегающим делает рывок быстрее человека.
+    let chase=e.trail,fleeing=false,bite=reach;
+    if(winterWolf){
+      const prev=e.preyAt;
+      if(prev && prev.id===t.id && dt>0){
+        const k=Math.min(1,dt*8),vx=(t.x-prev.x)/dt,vy=(t.y-prev.y)/dt;
+        e.preyV={x:lerp(e.preyV?.x||0,vx,k),y:lerp(e.preyV?.y||0,vy,k)};
+      }else e.preyV={x:0,y:0};
+      e.preyAt={x:t.x,y:t.y,id:t.id};
+      const d=Math.max(1,dE(e,t)),away=(e.preyV.x*(t.x-e.x)+e.preyV.y*(t.y-e.y))/d;
+      fleeing=away>35;
+      if(e.scentTime>3.4){
+        const lead=clamp(d/220,0,.5);
+        chase={x:t.x+e.preyV.x*lead,y:t.y+e.preyV.y*lead};
+      }
+      // На бегу волк хватает с короткого броска.
+      if(fleeing)bite=reach+9;
+      e.preyAway=Math.max(0,away);
+    }
+    if(!canStrike(e,t,bite)){
       let speed=172;
       if(e.species==='wolf'){
         // Gather the legs before a lunge; the final step still closes the gap.
-        const finalSpeed=Math.sqrt(2*420*Math.max(0,dE(e,e.trail)-reach));
-        speed=Math.min(172,(e.pursuitSpeed||45)+460*dt,Math.max(58,finalSpeed));
+        const top=fleeing?198:172;
+        const finalSpeed=Math.sqrt(2*420*Math.max(0,dE(e,t)-reach))+(e.preyAway||0);
+        speed=Math.min(top,(e.pursuitSpeed||45)+460*dt,Math.max(58,finalSpeed));
         e.pursuitSpeed=speed;
       }
-      const flank=winterWolf && wolfFlankPoint(e,t);
+      const flank=winterWolf && !fleeing && wolfFlankPoint(e,t);
       if(flank)goTo(e,flank.x,flank.y,speed,dt);
-      else mutantApproach(e,e.trail,speed,dt);
+      else mutantApproach(e,chase,speed,dt);
     }
     else if (e.cool <= 0) {
-      e.cool = rnd(0.7, 1.1);
+      e.cool = fleeing ? rnd(1.1, 1.5) : rnd(0.7, 1.1);
       if(e.species==='wolf'){e.wolfSnap=.22;e.pursuitSpeed=45;}
       hurt(t, rnd(7, 13), e, want);
       e.kx -= Math.cos(want) * 140; e.ky -= Math.sin(want) * 140;
@@ -6885,6 +6906,7 @@ function updateHumanMotion(e,g,dx,dy,d,dt,tele){
       for(const side of [-1,1])loadWinterBoot(e,side,depth);
     }
     const spacing=winterStepLength(e,running,speed),half=spacing/bodySize(e)*.5;
+    g.printSpacing=spacing;
     if(e===P && !e.jumpT)noiseAdvance=d*Math.PI/spacing;
     // Screen-space excursion is independent of both map scale and cadence.
     const reach=Math.min(half,e.crouch?3.1:running?6.4:4.15);
@@ -6925,6 +6947,22 @@ function updateHumanMotion(e,g,dx,dy,d,dt,tele){
       emitFootfall(surf(e.x-dx*tail,e.y-dy*tail));
     }
   }
+  // Отпечатки на снегу ложатся с настоящей длиной шага (как звук и слух),
+  // а не с шагом анимации ног: тот на ходьбе втрое длиннее.
+  if(walk && !e.jumpT && g.printSpacing){
+    const before=g.printCycle||0,gain=d*Math.PI/g.printSpacing;
+    g.printCycle=before+gain;
+    const angle=Math.atan2(dy,dx),scale=e.shoreChild ? .73 : 1;
+    for(let n=Math.floor(before/Math.PI)+1;n<=Math.floor(g.printCycle/Math.PI);n++){
+      const side=n%2?-1:1,tail=clamp((g.printCycle-n*Math.PI)/gain,0,1),offset=4*scale*side;
+      const point={x:e.x-dx*tail-Math.sin(angle)*offset,y:e.y-dy*tail+Math.cos(angle)*offset};
+      // В глубоком снегу идущий следом ступает в готовые ямки впереди идущего.
+      const trodden=g.powder>=.45 && !running && g.forward>.9 && nearbyPrint(e,point,side);
+      if(trodden){point.x=trodden.x;point.y=trodden.y;}
+      recordHumanFoot(e,point.x,point.y,e.ang,side);
+      if(livingZone && (e===P || inhabited && dE(e,P)<320))leaveBootMark(e,point);
+    }
+  }
   if(!walk || e.jumpT>0 || step===old)return;
   for(let n=old+1;n<=step;n++){
     const side=n%2?-1:1;
@@ -6936,9 +6974,7 @@ function updateHumanMotion(e,g,dx,dy,d,dt,tele){
     landSnowStep(e,g,n,point);
     g.sole={n,side,x:point.x,y:point.y,ang:e.ang};
     point.a=e.ang+foot[3];
-    recordHumanFoot(e,point.x,point.y,point.a,side);
     if(swampAt(point.x,point.y))marshContact(e,point,n);
-    if(livingZone && (e===P || inhabited && dE(e,P)<320))leaveBootMark(e,point);
     if(e===P){
       const surface=surf(point.x,point.y);
       if(!tread)winterContactSound(e,g,surface,running);
@@ -24281,13 +24317,15 @@ function tickSettlementWork(dt){
       knotTimes.set(e,time);
       phase=time-4.12;period=6.3;speed=1;
     }else if(job==='sweep'){
-      speed=2.2;phase=(G7.vt+dt)*speed;period=2*Math.PI;
+      // Метла ходит туда и обратно (gmotion: sin(vt·2.2)). Шорох — на каждый
+      // взмах, в момент разворота у края, а не раз за цикл посреди движения.
+      speed=2.2;phase=(G7.vt+dt)*speed-Math.PI/2;period=Math.PI;
     }else{
       speed=2.35;phase=(G7.vt+dt)*speed+(e.seed||0)%13-Math.PI/2;period=2*Math.PI;
     }
     if(Math.floor(phase/period)===Math.floor((phase-dt*speed)/period))continue;
     if(e.angry || e.evacuating || dE(e,P)>=5*T)continue;
-    play(cue,e.x,e.y,winterStepGain(e)*1.6);
+    play(cue,e.x,e.y,winterStepGain(e)*(job==='sweep'?1.1:1.6));
   }
 }
 
@@ -25051,12 +25089,14 @@ function travelBoot(ctx,b,foot,sign){
 // Transient reactions to the existing footprints, doorway geometry and light cones.
 const surfaceMotion=humanMotionOn && !location.hash.includes('surface-poses-off');
 const printOwners=new WeakMap();
-function nearbyPrint(e,point,side){
+function nearbyPrint(e,point,side,anySide){
   const marks=S.flags.snowMarks||[],size=bodySize(e);
   let best=null,r=6*size;
   for(let i=marks.length-1;i>=Math.max(0,marks.length-480);i--){
     const m=marks[i];
-    if(m.type!=='boot' || m.side!==side || m.depth<.45 || S.min-m.t>24 ||
+    // Отпечатки ложатся по длине шага, а не по касанию анимированной ноги, так
+    // что нога может потянуться и в ямку другой стороны.
+    if(m.type!=='boot' || (!anySide && m.side!==side) || m.depth<.45 || S.min-m.t>24 ||
       Math.abs(m.x-point.x)>r || Math.abs(m.y-point.y)>r || printOwners.get(m)===e ||
       Math.abs(angD(e.ang,m.a))>.55 || winterMarkAlpha(m)<.68)continue;
     const d=dE(m,point),[across]=localVector(e,m.x-point.x,m.y-point.y);
@@ -25074,7 +25114,7 @@ function planSnowStep(e,g,b,walk,stride){
   const side=n%2?-1:1,i=n%2,scale=bodySize(e),reach=stride*(n-phase);
   const foot=winterFoot(g,side,n*Math.PI);
   const point=localToWorld(e,e.ang,foot[0]*scale+reach*g.side,foot[1]*scale+reach*g.forward);
-  const m=nearbyPrint(e,point,side);
+  const m=nearbyPrint(e,point,side,true);
   b.steps[i]=m?{n,m,dx:(m.x-point.x)/scale,dy:(m.y-point.y)/scale}:null;
 }
 function landSnowStep(e,g,n,point){
