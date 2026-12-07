@@ -4628,7 +4628,9 @@ function carveMutant(o) {
 function lootAll(o) {
   let pickedUp;
   for (const id of Object.keys(o.loot)) {
-    if (id !== '__tip' && collectStock(o,id)) pickedUp ??= id;
+    if (id === '__tip') continue;
+    const got=collectStock(o,id);noteSettlementTake(o,id,got);
+    if (got) pickedUp ??= id;
   }
   if (Object.keys(o.loot).some(id=>ITEMS[id])) msg('Рюкзак заполнен. Остаток можно забрать позже.', 'bad');
   recordContents(o);
@@ -5765,6 +5767,7 @@ function plusDefaults() {
 /* подпись кнопки: что будет на самом деле */
 function restBlock(h) {
   if (S.bleed > 0) return 'Сначала останови кровь бинтом.';
+  const refused=standingRestRefusal();if(refused)return refused;
   if(S.food<20)return 'Чтобы лечь спать, нужна сытость хотя бы 20%.';
   if (ents.some(e => e.alive && e !== P && hostile(e, P) && dE(e, P) < 520)) return 'Рядом враги, не до отдыха.';
   return '';
@@ -6109,9 +6112,9 @@ function stockCond(e, id) {
 }
 function tradeStock(e) {
   if(e?.gunrunner)return gunrunnerStock(e);
-  if(e?.service)return serviceStock(e).filter(row=>!isGun(row.id));
+  if(e?.service)return serviceStock(e).filter(row=>!isGun(row.id)).map(row=>({...row,p:standingPrice(e,row.id,row.p)}));
   if (e) return Object.keys(e.inv).filter(id => ITEMS[id] && e.inv[id]>0 && !(winterWorkwear[id] || isGun(id))).map(id => ({
-    id,q:1,p:Math.max(purchaseCost((itemBasePrice(id) ?? ITEMS[id].sell ?? 1)*gearRetail(id)*(S.rep>=20?1.1:1.3)),sellPrice(id,false)+1),c:e.inv[id],cond:isGun(id)?vendorGun(e,id,0).cond:null
+    id,q:1,p:standingPrice(e,id,Math.max(purchaseCost((itemBasePrice(id) ?? ITEMS[id].sell ?? 1)*gearRetail(id)*(S.rep>=20?1.1:1.3)),sellPrice(id,false)+1)),c:e.inv[id],cond:isGun(id)?vendorGun(e,id,0).cond:null
   }));
   return [];
 }
@@ -9075,7 +9078,7 @@ function person(c) {
 }
 const cardOf = e => ({ ent: e, n: e.name, grp: FAC_N[e.fac], fac: e.fac, att: attWord(e) });
 const traderCard = () => ({ ent: { sid: 'trader', name: 'Торговец', fac: 'trader' }, n: 'Торговец', grp: 'Торговцы', fac: 'trader', att: 'нейтрал' });
-const meCard = () => ({ isPlayer: 1, n: P.name, grp: FAC_N.player, fac: 'loner', att: S.rep >= 20 ? 'свой среди одиночек' : S.rep <= -30 ? 'враг одиночек' : 'нейтрал', money: S.money });
+const meCard = () => ({ isPlayer: 1, n: P.name, grp: FAC_N.player, fac: 'loner', att: standingTowns.includes(settlementAt(P)) ? settlementAt(P)+' · '+standingNames[standingLevel(settlementAt(P))].toLowerCase() : S.rep >= 20 ? 'свой среди одиночек' : S.rep <= -30 ? 'враг одиночек' : 'нейтрал', money: S.money });
 
 /* ===================== панели ===================== */
 let panel = null;
@@ -9147,8 +9150,10 @@ function refresh() {
 
 /* ---------- диалоги ---------- */
 function dialog(card, lines, optsFn, kind, e) {
+  const gate=standingGate(card,e,kind);
+  if(gate){lines=gate.lines;optsFn=gate.opts;}
   openPanel(kind || 'dialog', 'Разговор');
-  panel.card = card; panel.lines = lines.map(t => ({ s: 'npc', t: t })); panel.opts = optsFn; panel.e = e;
+  panel.card = card; panel.lines = lines.map(t => ({ s: 'npc', t: t })); panel.opts = optsFn; panel.e = e; panel.standingGate = !!gate;
   refresh(); pbody.scrollTop = 0;
 }
 function say(t) { if (!panel || !panel.lines) { msg(t, 'say'); return; } panel.lines.push({ s: 'npc', t: t }); }
@@ -9166,6 +9171,7 @@ function repairOffer() {
 /* ---------- торговля ---------- */
 function openTrade(e) {
   if(e?.fac==='loner' && S.rep<=-15){say('За товаром иди к торговцу. Я с тобой дел не веду.');return;}
+  if(standingRefusesTrade(e)){say('Вору я ничего не продам. Сперва верни взятое.');return;}
   openPanel('trade', 'Торг: ' + e.name);
   panel.e = e; refresh(); pbody.scrollTop = 0;
 }
@@ -9205,7 +9211,7 @@ function drawLoot() {
     const error=k==='money'?'':receiveError(k,1,lootGun(o,k));
     if (error) r.appendChild(el('span','note',error));
     r.appendChild(btn('', 'Взять', () => {
-      const got=collectStock(o,k);
+      const got=collectStock(o,k);noteSettlementTake(o,k,got);
       if(got){winterPackSound(k);inspectContainer(o,k);}
       panel.hint=o.loot[k]?'Остаток в контейнере: '+o.loot[k]+' шт.':'';
       recordContents(o); if(got)save(true); refresh();
@@ -10791,6 +10797,182 @@ function followSurrender(e,dt){
   if(chief && dE(e,P)<78 && dE(e,chief)>52)approachIncident(e,chief,dt);
   else if(dE(e,P)>88)approachIncident(e,P,dt);
   return true;
+}
+
+// Репутация поселения. У каждого жилого поселения своя память о герое: соседи
+// друг другу слухов не передают. Кража из шкафа или ящика в жилом доме стоит
+// репутации, только если её видел житель. Исправить можно тремя путями: вернуть
+// вещь, заплатить хозяину или отработать дровами для общих печей.
+const standingTowns=['Берёзки','Рыбацкий посёлок','Хутор','Разрушенная военная база'];
+const standingNames={own:'Свой',known:'Знакомый',suspect:'Под подозрением',thief:'Вор'};
+function townStanding(town,make=false){
+  if(!make)return S.flags.townStanding?.[town];
+  return (S.flags.townStanding||={})[town]||={score:0,debt:[]};
+}
+function standingLevel(town){
+  if(!standingTowns.includes(town))return 'known';
+  const s=townStanding(town)?.score||0;
+  return s<-40?'thief':s<-10?'suspect':s>=30?'own':'known';
+}
+function residentTown(e){
+  if(!e || e===P || !e.alive || e.kind!=='human' || e.fac!=='loner' || e.stranger || e.gunrunner)return null;
+  const town=settlementAt(e);
+  return standingTowns.includes(town)?town:null;
+}
+// Чьё это: шкафы и ящики в жилых комнатах поселения. Заброшенные корпуса,
+// находки на земле, тела и сюжетные посылки ничьи.
+function standingOwner(o){
+  if(!o?.loot || o.k==='body' || o.type==='loose' || o.expeditionCrate || !Number.isFinite(o.x+o.y))return null;
+  const at={x:o.x+(o.w||0)/2,y:o.y+(o.h||0)/2},room=winterFloor(at.x,at.y);
+  if(!(room && !room.abandoned) && o.home!=='berezki-canteen')return null;
+  const town=settlementAt(at);
+  return standingTowns.includes(town) && localAdults(town).length?town:null;
+}
+function standingWitness(town){
+  return localAdults(town).find(e=>{
+    if(sleeping.get(e)>.3 || e.angry || e.tgt===P)return false;
+    const d=dE(e,P);
+    if(d>sight(e))return false;
+    if(d>2.5*T && Math.abs(angD(e.ang,Math.atan2(P.y-e.y,P.x-e.x)))>1.3)return false;
+    return seesActor(e,P);
+  });
+}
+function itemWorth(id,q){
+  if(id==='money')return q;
+  return q*(itemBasePrice(id)||ITEMS[id]?.sell||5);
+}
+function standingChange(town,delta){
+  const st=townStanding(town,true),before=standingLevel(town);
+  st.score=clamp(st.score+delta,-100,60);
+  // Сравнялись с людьми — старые счёты закрыты.
+  if(st.score>=0)st.debt=[];
+  const after=standingLevel(town);
+  if(after!==before){
+    const better=['thief','suspect','known','own'].indexOf(after)>['thief','suspect','known','own'].indexOf(before);
+    winterBulletin(town+' · '+standingNames[after],better?standingPraise[after]:standingWarning[after],'job');
+  }
+  return after;
+}
+const standingWarning={
+  known:'Люди относятся к тебе спокойно, как прежде.',
+  suspect:'Тебя видели за кражей. Ночевать здесь не пустят, цены выше. Верни вещь, заплати или отработай — поговори с жителями.',
+  thief:'Здесь тебя считают вором. С тобой не торгуют и не говорят, пока не загладишь вину.'
+};
+const standingPraise={
+  known:'Люди готовы забыть прошлое. Ночлег и торговля снова как прежде.',
+  suspect:'Злость поутихла, но присматривают. Ночевать по-прежнему не пустят.',
+  own:'Здесь тебя считают своим. Торговцы уступают в цене.'
+};
+// Вызывается после того, как вещь взята из контейнера.
+function noteSettlementTake(o,id,moved){
+  if(!moved)return;
+  const town=standingOwner(o);if(!town)return;
+  const witness=standingWitness(town);if(!witness)return;
+  const st=townStanding(town,true);
+  // «Взять всё» из одного шкафа — одна кража, а не по штуке за предмет.
+  const fresh=st.caught?.stash!==o.stash || S.min-st.caught.at>3;
+  st.caught={stash:o.stash,at:S.min};
+  const penalty=(fresh?12:0)+Math.min(18,Math.round(itemWorth(id,moved)/10));
+  const entry=st.debt.find(d=>d.stash===o.stash && d.id===id);
+  if(entry){entry.q+=moved;entry.penalty+=penalty;}
+  else st.debt.push({id,q:moved,stash:o.stash,penalty,owner:witness.sid||null});
+  if(fresh){
+    const caught=witness.shoreChild?['А я всё видел! Это не ваше!','Я маме скажу!']:
+      ['Эй! Это не твоё. Положи на место.','Ты что там шаришь? Это чужое!','Руки убери. Не тобой положено.'];
+    sayLine(witness,caught[Math.floor(Math.random()*caught.length)]);
+    witness.ang=Math.atan2(P.y-witness.y,P.x-witness.x);
+  }
+  standingChange(town,-penalty);
+}
+function standingDebtCost(st){
+  return Math.max(10,Math.ceil(st.debt.reduce((sum,d)=>sum+itemWorth(d.id,d.q),0)*2));
+}
+function returnToContainer(d,q){
+  const o=objs.find(x=>x.stash===d.stash);
+  if(o?.loot){o.loot[d.id]=(o.loot[d.id]||0)+q;recordContents(o);}
+}
+// Варианты в разговоре с жителем поселения: вернуть, заплатить, отработать.
+function standingOptions(e){
+  const town=residentTown(e);if(!town)return [];
+  const st=townStanding(town),level=standingLevel(town),options=[];
+  const owing=level==='suspect' || level==='thief';
+  const back=()=>save(true);
+  if(owing && st?.debt?.length){
+    for(const d of st.debt){
+      if(d.id==='money' || isGun(d.id))continue;
+      const q=Math.min(d.q,cnt(d.id));if(!q)continue;
+      options.push({t:'Вернуть взятое · '+itemName(d.id)+(q>1?' ×'+q:''),fn:()=>{
+        const n=Math.min(d.q,cnt(d.id));if(!n)return;
+        take(d.id,n);returnToContainer(d,n);
+        const share=Math.round(d.penalty*n/d.q);
+        d.q-=n;d.penalty-=share;st.debt=st.debt.filter(x=>x.q>0);
+        say('Ладно. Хорошо, что совесть есть.');standingChange(town,share);back();
+      }});
+    }
+    const cost=standingDebtCost(st),owed=st.debt.reduce((sum,d)=>sum+d.penalty,0);
+    options.push({t:'Заплатить за взятое · '+cost+' RU',d:S.money<cost,fn:()=>{
+      if(S.money<cost)return;
+      S.money-=cost;st.debt=[];
+      say('Деньги не вещь, но и то дело. Больше так не делай.');
+      standingChange(town,Math.max(owed,-st.score-5));back();
+    }});
+  }
+  const speaker=settlementSpeaker(town);
+  if(owing || speaker===e){
+    if(cnt('wood'))options.push({t:owing?'Отработать · отдать охапку дров для печей':'Отдать охапку дров для общих печей',fn:()=>{
+      if(!cnt('wood'))return;
+      take('wood',1);
+      const level=standingChange(town,owing?10:5);
+      say(!owing?'Спасибо. Печкам много надо.':level==='thief' || level==='suspect'?'Дрова в дело пойдут. Ещё принесёшь — будем в расчёте.':'Ладно, будем в расчёте. Только больше не балуй.');
+      back();
+    }});
+    else if(owing)options.push({t:'Как мне загладить вину?',fn:()=>{
+      say('Верни, что взял, или заплати. А нет — принеси дров для печей: каждая охапка в счёт.');
+    }});
+  }
+  return options;
+}
+// Вору здесь не рады: вместо обычного разговора — только расчёт.
+function standingGate(card,e,kind){
+  if(kind && kind!=='dialog' || panel?.requiredIntro || card?.att==='переговоры')return null;
+  const town=residentTown(e);
+  if(!town || standingLevel(town)!=='thief')return null;
+  const lines=e.shoreChild?['Мне с тобой нельзя разговаривать.']:['Нечего мне с вором разговаривать. Верни, что взял, тогда и поговорим.'];
+  return {lines,opts:()=>[...standingOptions(e),{t:'Уйти',close:1}]};
+}
+function standingGreeting(e){
+  const town=residentTown(e),level=town&&standingLevel(town);
+  if(level==='suspect')return e.shoreChild?'Мама сказала к тебе не подходить.':'Чего тебе? Только руки держи на виду.';
+  return null;
+}
+// Ночлег: под подозрением в жилых домах не пускают.
+function standingRestRefusal(){
+  const town=settlementAt(P),room=winterFloor(P.x,P.y);
+  if(!room || room.abandoned || !standingTowns.includes(town))return '';
+  const level=standingLevel(town);
+  return level==='suspect' || level==='thief'?'Хозяева не пустят тебя ночевать. Сначала разберись с людьми.':'';
+}
+// Торговцы уступают своим и накидывают подозрительным. Оружие и патроны по прежним ценам.
+function standingPrice(e,id,price){
+  if(isGun(id) || ITEMS[id]?.ammo)return price;
+  const town=residentTown(e),level=town&&standingLevel(town);
+  return level==='own'?Math.max(1,Math.floor(price*.85)):level==='suspect'?Math.ceil(price*1.25):price;
+}
+function standingRefusesTrade(e){
+  const town=residentTown(e);
+  return !!town && standingLevel(town)==='thief';
+}
+// Постовой окликает вора на подходе к поселению. Стрелять за кражу не станут.
+function tickSettlementStanding(){
+  const town=settlementAt(P);
+  if(!P.alive || panel || standingLevel(town)!=='thief')return;
+  const st=townStanding(town);
+  if(S.min<(st.warnedAt||-Infinity)+15)return;
+  const guard=localAdults(town).find(e=>winterPost(e) && dE(e,P)<6*T && seesActor(e,P));
+  if(!guard)return;
+  st.warnedAt=S.min;
+  guard.ang=Math.atan2(P.y-guard.y,P.x-guard.x);
+  sayLine(guard,['Стой. Вору тут делать нечего. Верни взятое — тогда заходи.','Опять ты? Руки на виду. За тобой должок.'][Math.floor(Math.random()*2)]);
 }
 
 // A work stop is a point at arm's reach of the actual yard prop.
@@ -13316,6 +13498,7 @@ function residentStory(e){
 }
 function talkMemory(e){return S.flags.residentTalk?.[e.sid||e.uid];}
 function residentGreeting(e,opening){
+  const cold=standingGreeting(e);if(cold)return cold;
   const mem=talkMemory(e),story=residentStory(e);
   if(mem?.reply!=null)return story.replies[mem.reply]?.[2]||opening;
   if(mem?.met && story.resume)return story.resume;
@@ -13349,7 +13532,7 @@ const residentIntroductions={
   stepych:['mihalych','У Михалыча тоже всё записано. Вы с ним тетради сверяете?','Иногда. У меня написано «починить дверь», у него — какого размера петля. Друг без друга по этим тетрадям ничего не починишь.']
 };
 function winterLocalTopics(e,work){
-  const mem=talkMemory(e)||{},story=residentStory(e),options=[];
+  const mem=talkMemory(e)||{},story=residentStory(e),options=[...standingOptions(e)];
   if(!mem.met)options.push(rememberAnswer(e,'met',true,story.ask,story.answer));
   else if(mem.reply==null)story.replies.forEach(([q,a],i)=>options.push(rememberAnswer(e,'reply',i,q,a)));
   options.push(...heardSceneOptions(e),...gunrunnerRumour(e));
@@ -25257,6 +25440,7 @@ function flatExchange(e,key,finish){
     panel.requiredIntro=true;
     $('pclose').style.display='none';
   }
+  if(panel.standingGate)return;
   let end=i;
   while(script[end] && script[end][0]!=='me')end++;
   panel.lines=script.slice(0,end).map(([s,t])=>({s,t}));
@@ -26474,7 +26658,7 @@ function sleepWinterHours(hours){
   if(S.food<1e-8){S.food=0;msg('Ты проснулся от голода.','bad');}
 }
 function winterWeather(dt,runDistance=0){
-  tickSettlementParley();
+  tickSettlementParley();tickSettlementStanding();
   WX.time+=dt;environmentTime+=dt;
   if(Math.floor(S.min)!==Math.floor(S.min-dt))ageRemains();
   const r=winterFloor(P.x,P.y);
