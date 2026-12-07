@@ -17199,7 +17199,11 @@ function winterJunctions(){
   }
   return result;
 }
-function roadWidth(route,index){return index===0?108:index===1?72:route===woodpileTrack?29:44;}
+function roadWidth(route,index){
+  if(index<2)return index===0?108:72;
+  if(route===towerLane || route===woodpileSouth || route===woodpileTrack || route===iceFootpath || route===emptyBlockPath)return 29;
+  return 44;
+}
 function winterRoadBed(route,index){
   const width=roadWidth(route,index),samples=[];
   const motorway=route===baseRoad;
@@ -17217,17 +17221,27 @@ function winterRoadBed(route,index){
       const wear=vnoise(x+67,y-41,47)-.5;
       const yard=winterYardWeight(x,y);
       // Widen the inside of bends and feather each shoulder independently.
-      let turn=0;
+      let turn=0,nx=-dy/len,ny=dx/len;
       for(const [j,fade] of [[i-1,1-k*len/68],[i,1-(1-k)*len/68]]){
         if(fade<=0 || j<1 || j>=route.length-1)continue;
         const [ax,ay]=route[j-1],[bx,by]=route[j],[cx,cy]=route[j+1];
         const cross=(bx-ax)*(cy-by)-(by-ay)*(cx-bx);
-        turn+=fade*cross/(Math.hypot(bx-ax,by-ay)*Math.hypot(cx-bx,cy-by)||1);
+        const incoming=Math.hypot(bx-ax,by-ay),outgoing=Math.hypot(cx-bx,cy-by);
+        turn+=fade*cross/(incoming*outgoing);
+        // Rotate the shoulders into the bend before reaching its corner.
+        const blend=.5*Math.max(0,1-(1-fade)*68/22);
+        nx+=blend*(-(by-ay)/incoming-(cy-by)/outgoing+2*dy/len);
+        ny+=blend*((bx-ax)/incoming+(cx-bx)/outgoing-2*dx/len);
       }
       const span=motorway?lerp(44,width,groundEase((s+5*T)/(5*T))):width;
-      const sweep=span*(vnoise(s+index*197,39,117)-.5)*.47;
+      // Keep the centre of the worn lane inside the stair stringers near its foot.
+      const toLookout=i===route.length-1 && route.at(-1)===lookoutFoot;
+      const contact=route===towerLane?groundEase(s/34):toLookout?groundEase((1-k)*len/34):1;
+      const sweep=contact*span*(vnoise(s+index*197,39,117)-.5)*.47;
       const wornWidth=span*(.36+.34*vnoise(s+index*83,211,154)+.33*wear);
-      samples.push({x:x-sweep*dy/len,y:y+sweep*dx/len,yard,turn,span,nx:-dy/len,ny:dx/len,s,w:wornWidth});
+      const normal=Math.hypot(nx,ny)||1;
+      nx/=normal;ny/=normal;
+      samples.push({x:x+sweep*nx,y:y+sweep*ny,yard,turn,span,nx,ny,s,w:wornWidth});
     }
     distance+=len;
   }
@@ -17242,8 +17256,14 @@ function winterRoadBed(route,index){
           p.span*(.28+.27*p.yard)*(vnoise(p.x+side*71,p.y,26)-.5);
         // The lane between the carousel and swings dissolves into the scraped
         // landing in front of the seats, including its outer snow shoulders.
-        const taper=route===swingPath?Math.min(1,Math.sqrt((distance-p.s)/74)):1;
-        const offset=side*ratio*(p.w+2*Math.sin(p.s/33+side)+edge)*taper;
+        const remaining=Math.max(0,distance-p.s);
+        let taper=1;
+        if(route===swingPath)taper=Math.min(1,Math.sqrt(remaining/74));
+        if(route===iceFootpath || route===woodpileSouth)taper=.18+.82*groundEase(remaining/58);
+        if(route===emptyBlockPath)taper=.5+.5*groundEase(remaining/38);
+        let reach=Math.max(p.span*.21,p.w+2*Math.sin(p.s/33+side)+edge);
+        if(route.at(-1)===lookoutFoot)reach=lerp(lookout.width*.45,reach,groundEase(remaining/36));
+        const offset=side*ratio*reach*taper;
         path.lineTo(p.x+p.nx*offset,p.y+p.ny*offset);
       }
     }
@@ -19635,15 +19655,16 @@ const villageCabins=[
 ];
 const shoreFire=tilePoint(398.6,109.25);
 const netRack=tilePoint(385.5,105.2);
+const iceFootpath=[[384.2,98.4],[387.5,96.2],[389.9,96],[391.45,96.22],fishingTrack.at(-1)];
 const shoreLanes=[
   [[393,108.9],[393.4,111.7],[394,115]],
-  [[400.1,109.7],[403.3,110.8],[407,111.5],[407,113]],
+  [[400.1,109.7],[400.15,110.4],[400.7,110.98],[402.1,111.12],[403.3,110.8],[407,111.5],[407,113]],
   [[382,110],[385,109.9],[389.1,108.4],[392,106.8]],
   [[385,109.9],[385,112]],
-  [[389.1,108.4],[393,108.9],[396.6,107.9],[400.3,107.4],[403,106.5],[403,105]],
-  [[396.6,107.9],[397.1,109.6],[398.2,110.55],[400.1,109.7],[400.3,107.4]],
+  [[389.1,108.4],[393,108.9],[396.6,107.9],[400.3,107.7],[401.6,107.75],[402.4,107.52],[403,107.16],[403,106.5],[403,105]],
+  [[396.6,107.9],[397.1,109.6],[398.2,110.55],[400.1,109.7],[400.3,107.7]],
   [[389.1,108.4],[387.2,107],[384,107.1],[383.6,104.9],[384.1,103.3],[384.2,98.4]],
-  [[384.2,98.4],[387.5,96.2],[389.9,95.6],[392.4,95.4]]
+  iceFootpath
 ];
 const shoreFences=[];
 let fishingHouse,woodStack;
@@ -20651,8 +20672,13 @@ const serviceHall={kind:'exchange',name:'Торговая точка Сопро�
     ['cabinet',1.6,2.25],['counter',12.08,3.12],['rack',10.42,1.74],['tools',13.19,8.34],['stool',13.2,6.6]]};
 const baseRooms=[barracks,commandRoom,serviceHall];
 const baseFences=[];
+const garrisonTower={...tilePoint(250,461),rise:92};
+const towerFlight=[[64,67,0],[64,-48,36],[-44,-48,69],[-44,29,92],[-18,29,92],[0,27,92]];
+const stairFoot=towerPoint(0);
+const towerLane=[[stairFoot.x/T,stairFoot.y/T],[stairFoot.x/T,stairFoot.y/T+.45],
+  [252.45,463.65],[253.25,463.4],[254.65,462.25],[256.3,461.42],[258,461.1],[260,461]];
 const baseLanes=[[[260,456],[260,461],[259,470],[259,477],[259,484],[271.5,485],[271.5,483]],
-  [[255,461],[260,461],[266,462]],[[259,477],[254,477]],[[259,470],[271.5,469.5],[271.5,473]]];
+  [[260,461],[266,462]],[[259,477],[254,477]],[[259,470],[271.5,469.5],[271.5,473]]];
 const barrackHeaters=barracks.fittings.filter(f=>f[0]==='stove').map(([,x,y])=>({
   at:tilePoint(barracks.x+x,barracks.y+y),room:barracks,permanent:true
 }));
@@ -21023,8 +21049,6 @@ function driftingBaseSnow(g,r){
 
 // The exterior stair changes direction twice. The same landings drive the
 // guard's ascent and the projected treads, including the descent at relief.
-const garrisonTower={...tilePoint(250,461),rise:92};
-const towerFlight=[[64,67,0],[64,-48,36],[-44,-48,69],[-44,29,92],[-18,29,92],[0,27,92]];
 function towerPoint(i){
   const [x,y,z]=towerFlight[i];
   return {x:garrisonTower.x+x,y:garrisonTower.y+y,z};
@@ -21718,6 +21742,8 @@ function westGround(g){
 // in the middle, so a traveller can cross the settlement without entering a yard.
 const hamletCross=[95.52,435.36];
 const woodpileTrack=[[104.1,426.55],[104.9,428.25],[106.2,429.7],[107.3,429.65],[108.15,429.35]];
+const woodpileSouth=[[106.3,436],[107.3,434.55],[107.85,433.3],[108.08,431.9],
+  [108.25,430.55],woodpileTrack.at(-1)];
 const hamletLanes=[
   [hamletCross,[90,432],[85,430],[85,427]],
   [[90,432],[96.6,429],[97,425]],
@@ -21726,7 +21752,7 @@ const hamletLanes=[
   [[85,441],[93,440.2],hamletCross],
   [[93,440.2],[98.7,442.4],[100,446]],
   [[98.7,442.4],[106.3,436],[112,434.7],[112,438]],
-  [[106.3,436],[107.8,433.7]],
+  woodpileSouth,
   woodpileTrack
 ];
 const hamletRooms=[
@@ -22495,16 +22521,19 @@ const baseRoad=[[260,456],[257.96,392.62],[264.12,332.03],[257.08,265.8],[261.48
 const playYard={x:424,y:295};
 const swingPath=[[404,291],[410,294],[418,296],[420.6,296.22],[421.65,296.25],
   [422.38,296.17],[422.82,295.95],[playYard.x-29/T,playYard.y+.55]];
+const lookoutFoot=[lookout.x/T,(lookout.y+lookout.half+lookout.run)/T];
+const emptyBlockPath=[[404,291],[405.1,294.3],[405.4,299.3],[405.2,305.5],[405.55,311.65],
+  [406.75,314.15],[410.7,315.2],[416.3,315.05],[418.3,314.4],[419,313.65],[419,313]];
 const atlasRoutes=[
   baseRoad,
   [[257.08,265.8],[298.78,271.08],[341.31,287.8],[384.12,292.2],[404,291],[419,289],[419,287]],
   swingPath,
-  [[270,174.5],[276.44,164.44],[301.32,154.19],[324.81,148.68],[345.12,130.45],[369.24,119.2],[382,110],[392,106.8]],
-  [[276.44,164.44],[219.73,156.52],[181.04,154.58],[132.4,152.2],[126,152.35],[123.3,151.75],[120.86,149.6],[100.8,133.24],[65,101.7],[61,99.8],[61,98.8]],
-  [[264.12,332.03],[226.37,335.07],[203.15,345.96],[170.8,355.64],[142.83,383.4],[119.79,409.22],[95.52,435.36]],
+  [[footbridge.x/T,footbridge.north/T],[270.1,173.9],[276.44,164.44],[301.32,154.19],[324.81,148.68],[345.12,130.45],[369.24,119.2],shoreLanes[2][0]],
+  [[276.44,164.44],[219.73,156.52],[181.04,154.58],[132.4,152.2],[126,152.35],[123.3,151.75],[120.86,149.6],[100.8,133.24],[65,101.7],[62.5,100.65],[61.45,100.2],[61,99.72],lookoutFoot],
+  [[264.12,332.03],[226.37,335.07],[203.15,345.96],[170.8,355.64],[142.83,383.4],[119.79,409.22],woodpileTrack[0],[103.85,428.22],[102.6,429.42],[95.52,435.36]],
   [[203.15,345.96],[180.48,321.89],[151.44,295.72],[116.64,269.32]],
   [[257.96,392.62],[219.73,408.61],[169.04,423.04],[95.52,435.36]],
-  ...shoreLanes,...baseLanes,...pumpPaths,...hamletLanes,[[132.4,152.2],[131.5,149.5]]
+  ...shoreLanes,...baseLanes,...pumpPaths,...hamletLanes,[[132.4,152.2],[131.5,149.5]],towerLane,emptyBlockPath
 ];
 const lakeShape=[290.27,62.86,122.5,59.14],marshShape=[117.52,270.2,46,31];
 const oldBoats=[[381.9,94.9,-.36],[386,93.9,.62],[386.85,89.65,-.27]];
@@ -23041,7 +23070,7 @@ function roadImprints(g,l,t,r,b){
         const k=j*16,px=x+k*dx,py=y+k*dy;
         if(px<l-55 || px>r+55 || py<t-55 || py>b+55)continue;
         for(let lane=0;lane<(i===0?3:1);lane++){
-          const offset=(lane-1)*14+(j%2?3:-3)+4*Math.sin(j/7+lane);
+          const offset=(i===0?lane-1:0)*14+(j%2?3:-3)+4*Math.sin(j/7+lane);
           shoreEllipse(g,px-dy*offset,py+dx*offset,3.8,1.65,'#66707835',Math.atan2(dy,dx));
         }
       }
