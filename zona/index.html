@@ -9150,10 +9150,12 @@ function refresh() {
 
 /* ---------- диалоги ---------- */
 function dialog(card, lines, optsFn, kind, e) {
-  const gate=standingGate(card,e,kind);
-  if(gate){lines=gate.lines;optsFn=gate.opts;}
+  const gate=standingGate(card,e,kind,optsFn);
+  if(gate?.scold)lines=[gate.scold,...lines];
+  else if(gate){lines=gate.lines;optsFn=gate.opts;}
   openPanel(kind || 'dialog', 'Разговор');
-  panel.card = card; panel.lines = lines.map(t => ({ s: 'npc', t: t })); panel.opts = optsFn; panel.e = e; panel.standingGate = !!gate;
+  panel.card = card; panel.lines = lines.map(t => ({ s: 'npc', t: t })); panel.opts = optsFn; panel.e = e;
+  panel.standingGate = !!gate && !gate.scold; panel.standingScold = gate?.scold || '';
   refresh(); pbody.scrollTop = 0;
 }
 function say(t) { if (!panel || !panel.lines) { msg(t, 'say'); return; } panel.lines.push({ s: 'npc', t: t }); }
@@ -10932,13 +10934,20 @@ function standingOptions(e){
   }
   return options;
 }
-// Вору здесь не рады: вместо обычного разговора — только расчёт.
-function standingGate(card,e,kind){
+// Вору здесь не рады: торговли, ночлега и пустых разговоров нет. Сюжет при
+// этом не встаёт: сюжетный разговор идёт как обычно, только с упрёком в начале,
+// а сюжетные варианты (сдать находку, забрать припасы) остаются в списке.
+const standingStoryScold='Про то, что ты у нас взял, мы ещё поговорим. А сейчас о деле.';
+function standingGate(card,e,kind,optsFn){
   if(kind && kind!=='dialog' || panel?.requiredIntro || card?.att==='переговоры')return null;
   const town=residentTown(e);
   if(!town || standingLevel(town)!=='thief')return null;
-  const lines=e.shoreChild?['Мне с тобой нельзя разговаривать.']:['Нечего мне с вором разговаривать. Верни, что взял, тогда и поговорим.'];
-  return {lines,opts:()=>[...standingOptions(e),{t:'Уйти',close:1}]};
+  if(card?.story)return {scold:standingStoryScold};
+  const story=()=>(optsFn?.()||[]).filter(o=>o.story);
+  const lines=e.shoreChild?['Мне с тобой нельзя разговаривать.']:
+    story().length?['Торговать и болтать с тобой не буду, пока не рассчитаешься. Но дело есть дело.']:
+    ['Нечего мне с вором разговаривать. Верни, что взял, тогда и поговорим.'];
+  return {lines,opts:()=>[...story(),...standingOptions(e),{t:'Уйти',close:1}]};
 }
 function standingGreeting(e){
   const town=residentTown(e),level=town&&standingLevel(town);
@@ -25169,7 +25178,7 @@ function chapterDeliveryOptions(chapter,npc,reopen){
   const q=chapterState(chapter),stage=chapter.stages[q.stage];
   if(stage?.recipient!==npc.sid)return [];
   return stage.needs.filter(need=>pendingCount(q,need) && cnt(need.item)).map(need=>({
-    t:need.offer,fn:()=>{
+    t:need.offer,story:true,fn:()=>{
       if(chapterState(chapter)!==q || chapter.stages[q.stage]!==stage)return;
       const n=Math.min(pendingCount(q,need),cnt(need.item));
       if(!n)return;
@@ -25194,7 +25203,7 @@ function openChapterTalk(e){
   for(const chapter of winterChapters){
     const key=chapterState(chapter)?.stage ?? chapter.start,stage=chapter.stages[key];
     if(!stage?.line || (stage.speaker||stage.recipient)!==e.sid)continue;
-    options.push({t:chapter.name,fn:()=>{
+    options.push({t:chapter.name,story:true,fn:()=>{
       if((chapterState(chapter)?.stage ?? chapter.start)!==key){closePanel();return;}
       const replies=stage.needs?chapterDeliveryOptions(chapter,e,()=>{closePanel();}):[{t:stage.reply,fn:()=>{
         closePanel();
@@ -25203,7 +25212,7 @@ function openChapterTalk(e){
         if(stage.reward)payChapterReward(chapter,key,stage.next,stage.reward,chapter.name);
         else advanceChapter(chapter,stage.next);
       }}];
-      dialog(cardOf(e),[stage.line],()=>[...replies,{t:'До встречи',close:1}],'dialog',e);
+      dialog({...cardOf(e),story:true},[stage.line],()=>[...replies,{t:'До встречи',close:1}],'dialog',e);
     }});
   }
   if(!options.length)return false;
@@ -25415,7 +25424,7 @@ function flatExchange(e,key,finish){
   const wake=key==='wake';
   const script=wake && q.wakeBranch?[...flatScript.wake,...flatScript[q.wakeBranch]]:flatScript[key];
   const i=Math.min(q.dialogKey===key?q.line||0:0,script.length);
-  const card={...cardOf(e),att:e.flatRole};
+  const card={...cardOf(e),att:e.flatRole,story:true};
   dialog(card,[],()=>{
     let next=i;
     while(script[next] && script[next][0]!=='me')next++;
@@ -25444,6 +25453,7 @@ function flatExchange(e,key,finish){
   let end=i;
   while(script[end] && script[end][0]!=='me')end++;
   panel.lines=script.slice(0,end).map(([s,t])=>({s,t}));
+  if(panel.standingScold && i===0)panel.lines.unshift({s:'npc',t:panel.standingScold});
   if(flatOpenings[key])panel.lines.unshift({s:'sys',t:flatOpenings[key]});
   refresh();
   const log=pbody.querySelector('.dlg-lines'),first=log?.children[i+(flatOpenings[key]?1:0)];
@@ -25538,18 +25548,18 @@ function flatTalk(e,work){
       line=q.delivered?'Кейс у меня. Как там со шкурой, милок?':q.hides?'Шкура у меня. Кейс нашёл?':'Ну как, Витя, с чем пришёл?';
       options.unshift(...chapterDeliveryOptions(flatChapter,e,flatTalk));
     }
-    if(Object.keys(q.parcel?.loot||{}).length)options.unshift({t:'Забрать оставленные припасы',fn:()=>{flatSupplies({});save(true);flatTalk(e);}});
+    if(Object.keys(q.parcel?.loot||{}).length)options.unshift({t:'Забрать оставленные припасы',story:true,fn:()=>{flatSupplies({});save(true);flatTalk(e);}});
     if(stage==='fire'){
       line=q.postReserve?'Постовые отложили дрова и спички рядом с кострищем. Иди во двор.':'Кострище прямо перед подъездом. Сначала уложи дрова, потом чиркни спичкой.';
       const wood=!q.fueled&&!cnt('wood')&&!q.parcel?.loot.wood,matches=!cnt('matches')&&!q.parcel?.loot.matches;
-      if(!q.postReserve && (wood||matches))options.unshift({t:'Попросить запас для костра постовых',fn:()=>{q.postReserve=true;save(true);flatTalk(e);}});
+      if(!q.postReserve && (wood||matches))options.unshift({t:'Попросить запас для костра постовых',story:true,fn:()=>{q.postReserve=true;save(true);flatTalk(e);}});
     }
   }
   if(id==='stepych' && stage==='tamara')line='Тамара внизу, Витя. Первый этаж, налево через тамбур — там её лавка.';
   if(id==='mihalych'){line=residentGreeting(e,'Ну что, Скиталец, показывай, с чем пришёл.');const repair=repairOffer();if(repair)options.push(repair);}
   if(relayResidentTalk(e,q))return;
   if(id==='stepych' && Object.values(q.chiefParcel?.loot||{}).some(Boolean))
-    options.unshift({t:'Забрать припасы Степыча',fn:()=>{relayParcel(q,'chiefParcel',{});save(true);flatTalk(e);}});
+    options.unshift({t:'Забрать припасы Степыча',story:true,fn:()=>{relayParcel(q,'chiefParcel',{});save(true);flatTalk(e);}});
   dialog({...cardOf(e),att:e.flatRole},[line],()=>[...options,...flatTalkHints(e,q),...winterLocalTopics(e,work),{t:'До встречи',close:1}],'dialog',e);
 }
 function flatTalkHints(e,q){
@@ -25566,7 +25576,7 @@ function flatTalkHints(e,q){
     const answer='Лестница в правом конце коридора. На третьем этаже зайди в среднюю комнату с северной стороны. Он за столом.';
     hints.push(rememberAnswer(e,'chiefHint',true,'Где кабинет Степыча?',answer,()=>news('Михалыч про кабинет Степыча. '+answer,true)));
   }
-  return hints;
+  return hints.map(h=>({...h,story:true}));
 }
 
 // World positions refer to the machine, platform and lookout dimensions used by the renderer.
@@ -25724,7 +25734,7 @@ function talkSlava(){
   q.metSlava=true;
   if(!q.rescued){
     if(!cnt('medkit')){
-      dialog(cardOf(e),[flatScript.rescue[0][1]],()=>[{t:'Держись. Я вернусь с аптечкой.',close:1}],'dialog',e);return;
+      dialog({...cardOf(e),story:true},[flatScript.rescue[0][1]],()=>[{t:'Держись. Я вернусь с аптечкой.',close:1}],'dialog',e);return;
     }
     flatExchange(e,'rescue',()=>{
       if(!cnt('medkit') || q.rescued)return;
@@ -25747,7 +25757,7 @@ function talkSlava(){
       winterBulletin('Долг охотника','Слава передал ТОЗ-34 и 20 патронов.','discovery');save(true);
     });return;
   }
-  dialog(cardOf(e),[q.slavaHome?'Заходи, Витя. Погрейся с дороги.':'Увидимся в охотничьей хижине.'],()=>[
+  dialog({...cardOf(e),story:true},[q.slavaHome?'Заходи, Витя. Погрейся с дороги.':'Увидимся в охотничьей хижине.'],()=>[
     ...(q.slavaHome && Object.keys(q.slavaParcel?.loot||{}).length?[{t:'Забрать оставленное снаряжение',fn:()=>{relayParcel(q,'slavaParcel',{});save(true);closePanel();}}]:[]),
     {t:'До встречи',close:1}],'dialog',e);
 }
