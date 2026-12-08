@@ -5382,6 +5382,8 @@ function render() {
   if (P?.alive) drawPlayerAim();
   // свет, цвет, ночь
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  // Снегопад под ночным слоем: в темноте виден только там, где свет.
+  snowScreen();
   ctx.globalCompositeOperation = 'multiply';
   if (GRADE.mul) { ctx.fillStyle = GRADE.mul; ctx.fillRect(0, 0, VW, VH); }
   ctx.globalCompositeOperation = 'source-over';
@@ -5424,6 +5426,7 @@ function render() {
 
     lctx.globalCompositeOperation = 'source-over';
     ctx.drawImage(lightC, 0, 0, VW, VH);
+    snowInBeam(dk);
     ctx.save();ctx.translate(origin[0]*2,origin[1]*2);ctx.scale(Z,Z);
       clipRoofsFromLight(ctx,vx,vy,vw,vh,inView);
       for(const l of siteLights())if(inView(l.x,l.y,l.r)){
@@ -5438,7 +5441,7 @@ function render() {
       ctx.restore();
   }
   for (const f of flashes) if (f.big) { const s = toS(f.x, f.y); const g = ctx.createRadialGradient(s[0] * 2, s[1] * 2, 0, s[0] * 2, s[1] * 2, 140 * Z); g.addColorStop(0, f.blue ? 'rgba(180,220,255,0.6)' : 'rgba(255,200,120,0.55)'); g.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = g; ctx.fillRect(0, 0, VW, VH); }
-  snowScreen();winterScreenEffects(toS);
+  winterScreenEffects(toS);
   // откуда стреляют: красные дуги по краю экрана
   if (P && P.alive) HURTDIR.forEach(h => {
     const cx = VW / 2, cy = VH / 2, R = Math.min(VW, VH) * 0.42, a = h.a;
@@ -11198,20 +11201,19 @@ function stormMaterials(){
   mg.putImageData(m,0,0);rg.drawImage(mask,0,0,768,432);
   return stormArt={fog,ice,rim,particles};
 }
-function winterSkySnow(level,wx,wy,snow=null,opacity=1){
-  const storm=!snow;
+function winterSkySnow(level,wx,wy,opacity=1){
   const {particles}=stormMaterials(),t=environmentTime;
-  const release=storm&&S.flags.blizzard.stage==='calm'?level:1;
-  const count=Math.min(particles.length,Math.round((storm?65+185*level:snow.flakes)*clamp(VW*VH/340000,.7,1.5)));
+  const release=S.flags.blizzard.stage==='calm'?level:1;
+  const count=Math.min(particles.length,Math.round((65+185*level)*clamp(VW*VH/340000,.7,1.5)));
   ctx.save();
   for(let i=0;i<count;i++){
-    const p=particles[i],z=p.z,speed=(storm?180:snow.speed)*z,twist=Math.sin(t*(.85+z)+p.phase);
+    const p=particles[i],z=p.z,speed=180*z,twist=Math.sin(t*(.85+z)+p.phase);
     const spanX=VW+40,spanY=VH+40;
-    const dx=t*speed*wx+twist*(storm?8:17)-cam.x*z*.035;
-    const dy=t*speed*wy+Math.cos(t*.8+p.phase)*(storm?7:4)-cam.y*z*.035;
+    const dx=t*speed*wx+twist*8-cam.x*z*.035;
+    const dy=t*speed*wy+Math.cos(t*.8+p.phase)*7-cam.y*z*.035;
     const x=((p.u*spanX+dx)%spanX+spanX)%spanX-20,y=((p.v*spanY+dy)%spanY+spanY)%spanY-20;
-    const w=3+(storm?22:snow.size)*z*z,h=w*(.61+.24*twist);
-    ctx.globalAlpha=opacity*release*(.35+.5*z)*(storm?.55+.45*level:1);
+    const w=3+22*z*z,h=w*(.61+.24*twist);
+    ctx.globalAlpha=opacity*release*(.35+.5*z)*(.55+.45*level);
     ctx.drawImage(p.flake,x-w/2,y-h/2,w,h);
   }
   ctx.restore();
@@ -11240,7 +11242,7 @@ function drawBlowingSnow(s,power,opacity=1){
     ctx.restore();
   }
   ctx.restore();
-  winterSkySnow(power,wx,wy,null,opacity*(1-.45*night));
+  winterSkySnow(power,wx,wy,opacity*(1-.45*night));
 }
 // The frozen glass has no light of its own: at night it takes the dark of the
 // storm. Tinted copies are cached per small step of darkness.
@@ -11265,6 +11267,69 @@ function stormGlass(cover){
   const {ice,rim}=stormGlassAtNight(clamp(darkness()/.8,0,1));ctx.save();
   ctx.globalAlpha=Math.min(1,cover*1.65);ctx.drawImage(rim,0,0,VW,VH);
   ctx.globalAlpha=cover**2.65*.985;ctx.drawImage(ice,0,0,VW,VH);ctx.restore();
+}
+
+// Ordinary snowfall seen from above. Each flake falls from the camera to the
+// ground: it enters large and soft, shrinks as it sinks and melts into the snow.
+// Near flakes slide past faster than the ground when the camera moves; flakes at
+// the ground move with it. A veil thickens with the strength of the fall and is
+// thinner round the hero. All of it is painted before the night layer, so in the
+// dark only flakes in the beam, by a fire or under a window are seen.
+const snowfallLook={snowLight:{count:160,veil:.07,size:1.3},snow:{count:420,veil:.2,size:1.5},snowHeavy:{count:950,veil:.42,size:1.6}};
+let snowfallArt;
+function snowfallSprites(){
+  if(snowfallArt)return snowfallArt;
+  const sprite=(soft)=>{
+    const c=winterCanvas(24,24),g=c.getContext('2d'),grad=g.createRadialGradient(12,12,0,12,12,12);
+    // A cool rim keeps a white flake visible over white snow.
+    if(soft){grad.addColorStop(0,'rgba(246,249,251,.55)');grad.addColorStop(.55,'rgba(226,234,240,.28)');grad.addColorStop(1,'rgba(160,176,190,0)');}
+    else{grad.addColorStop(0,'rgba(255,255,255,1)');grad.addColorStop(.5,'rgba(246,249,251,.9)');grad.addColorStop(.72,'rgba(150,166,180,.28)');grad.addColorStop(1,'rgba(130,146,160,0)');}
+    g.fillStyle=grad;g.fillRect(0,0,24,24);return c;
+  };
+  const veil=winterCanvas(128,64),vg=veil.getContext('2d'),grad=vg.createRadialGradient(64,32,6,64,32,70);
+  grad.addColorStop(0,'rgba(228,234,238,.32)');grad.addColorStop(.55,'rgba(228,234,238,.78)');grad.addColorStop(1,'rgba(228,234,238,1)');
+  vg.fillStyle=grad;vg.fillRect(0,0,128,64);
+  return snowfallArt={sharp:sprite(false),soft:sprite(true),veil};
+}
+function snowfallKind(snow){return Object.keys(snowfallTypes).find(k=>snowfallTypes[k]===snow);}
+// lit(x,y) gives 0..1 light on a flake at that screen point; without it the
+// whole fall and the veil are painted.
+function drawSnowfall(kind,lit=null){
+  const look=snowfallLook[kind],snow=snowfallTypes[kind];
+  if(!look)return;
+  const art=snowfallSprites(),t=environmentTime,area=clamp(VW*VH/329000,.6,2.2);
+  const count=Math.round(look.count*area),k=Z;
+  ctx.save();
+  if(!lit){ctx.globalAlpha=look.veil;ctx.drawImage(art.veil,-VW*.08,-VH*.08,VW*1.16,VH*1.16);}
+  const wind=snow.drift*70,spanX=VW+60,spanY=VH+60;
+  for(let i=0;i<count;i++){
+    // Each flake falls for 2.6–4.4 s; a new fall starts somewhere else.
+    const life=2.6+1.8*hash2(i,17),phase=(t/life+hash2(i,23))%1,round=Math.floor(t/life+hash2(i,23));
+    const z=1-phase,u=hash2(i*7+round,31),v=hash2(i*7+round,47);
+    const parallax=1+.65*z,sway=Math.sin(t*(1.1+z)+i)*4*z;
+    const x=((u*spanX+t*wind*(.55+z)+sway-cam.x*k*parallax)%spanX+spanX)%spanX-30;
+    const y=((v*spanY+t*(10+12*z)-cam.y*k*parallax)%spanY+spanY)%spanY-30;
+    const size=look.size*k*(1+2.2*z*z);
+    // Fade in high above, out as it settles on the ground.
+    let alpha=Math.min(1,(1-z)*6)*Math.min(1,z*7+.25)*(z>.66?.75:1);
+    if(lit){alpha*=lit(x,y);if(alpha<.02)continue;}
+    ctx.globalAlpha=alpha;
+    ctx.drawImage(z>.66?art.soft:art.sharp,x-size,y-size,size*2,size*2);
+  }
+  ctx.restore();
+}
+// At night the beam of the hero's torch catches the falling flakes: drawn over the
+// night layer, brightest near the lamp and along the middle of the cone.
+function snowInBeam(dk){
+  const snow=snowfallAt(S.min);
+  if(!snow || !P.alive || winterShelter(P) || stormStrength(S.flags.blizzard)>0 || !visibleHeroLight())return;
+  const radius=330,half=.42,night=clamp(dk/.6,0,1);
+  drawSnowfall(snowfallKind(snow),(x,y)=>{
+    const dx=cam.x+(x-VW/2)/Z-P.x,dy=cam.y+(y-VH/2)/Z-P.y,d=Math.hypot(dx,dy);
+    if(d<10 || d>radius)return 0;
+    const off=Math.abs(angD(P.ang,Math.atan2(dy,dx)));
+    return off>half?0:(1-off/half)**.7*(1-d/radius)*night;
+  });
 }
 
 // Field recordings run independently of the door animation. Closing a leaf only
@@ -19020,9 +19085,9 @@ function makeWinterSalvage(){
   interiorObject('fishingHole',iceHole.x,iceHole.y,22,16);
 }
 const snowfallTypes={
-  snowLight:{label:'Слабый снегопад',flakes:26,speed:31,size:13,drift:.16,burial:48,fill:240},
-  snow:{label:'Умеренный снегопад',flakes:62,speed:43,size:19,drift:.34,burial:24,fill:90},
-  snowHeavy:{label:'Сильный снегопад',flakes:155,speed:70,size:24,drift:.57,burial:12,fill:45}
+  snowLight:{label:'Слабый снегопад',drift:.16,burial:48,fill:240},
+  snow:{label:'Умеренный снегопад',drift:.34,burial:24,fill:90},
+  snowHeavy:{label:'Сильный снегопад',drift:.57,burial:12,fill:45}
 };
 // A seeded weather calendar works across sleep and saves, even after several elapsed days.
 function snowWindow(block){
@@ -19222,7 +19287,7 @@ function renderWinterMarks(vx,vy,vw,vh){
 function snowScreen(){
   if(winterShelter(P)||stormStrength(S.flags.blizzard)>0)return;
   const snow=snowfallAt(S.min);
-  if(snow)winterSkySnow(0,snow.drift,1,snow);
+  if(snow)drawSnowfall(snowfallKind(snow));
 }
 function winterSurface(x,y){
   if(S.flags.onLookout || P.baseStairs)return 'winterBoard';
