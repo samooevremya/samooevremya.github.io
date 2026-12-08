@@ -11242,8 +11242,27 @@ function drawBlowingSnow(s,power,opacity=1){
   ctx.restore();
   winterSkySnow(power,wx,wy,null,opacity*(1-.45*night));
 }
+// The frozen glass has no light of its own: at night it takes the dark of the
+// storm. Tinted copies are cached per small step of darkness.
+const nightGlass={step:-1,ice:null,rim:null};
+function stormGlassAtNight(night){
+  const art=stormMaterials(),step=Math.round(night*16);
+  if(!step)return art;
+  if(nightGlass.step!==step){
+    const k=step/16,tint='#'+[255,255,255].map((v,i)=>Math.round(lerp(v,[74,88,102][i],k)).toString(16).padStart(2,'0')).join('');
+    const dim=(src,old)=>{
+      const c=old||winterCanvas(src.width,src.height),g=c.getContext('2d');
+      g.globalCompositeOperation='copy';g.drawImage(src,0,0);
+      g.globalCompositeOperation='multiply';g.fillStyle=tint;g.fillRect(0,0,c.width,c.height);
+      g.globalCompositeOperation='destination-in';g.drawImage(src,0,0);
+      return c;
+    };
+    nightGlass.ice=dim(art.ice,nightGlass.ice);nightGlass.rim=dim(art.rim,nightGlass.rim);nightGlass.step=step;
+  }
+  return nightGlass;
+}
 function stormGlass(cover){
-  const {ice,rim}=stormMaterials();ctx.save();
+  const {ice,rim}=stormGlassAtNight(clamp(darkness()/.8,0,1));ctx.save();
   ctx.globalAlpha=Math.min(1,cover*1.65);ctx.drawImage(rim,0,0,VW,VH);
   ctx.globalAlpha=cover**2.65*.985;ctx.drawImage(ice,0,0,VW,VH);ctx.restore();
 }
