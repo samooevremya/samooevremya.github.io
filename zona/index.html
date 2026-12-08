@@ -4783,6 +4783,7 @@ shadowStamp.width = shadowStamp.height = 64;
 }
 function groundShadow(g, x, y, rx, ry, angle, length) {
   if (!SHADOWS) return;
+  length *= .3 + .7 * cloudSun(x, y);   // под облаком тень короче: остаётся пятно под ногами
   g.save(); g.translate(x + SUN_DX * length, y + SUN_DY * length); g.rotate(angle);
   g.drawImage(shadowStamp, -rx, -ry, rx * 2, ry * 2); g.restore();
 }
@@ -4799,7 +4800,7 @@ function drawLitHuman(e) {
     if(SHADOWS){
       const snow=snowAtBoots(e),room=winterFloor(e.x,e.y);
       const dir=landing?Math.atan2(-landing.y,-landing.x):Math.atan2(SUN_DY,SUN_DX);
-      const reach=(room?2+5*(landing?.amount||0):8)*(.55+.45*height);
+      const reach=(room?2+5*(landing?.amount||0):8*(.3+.7*cloudSun(e.x,e.y)))*(.55+.45*height);
       const searching=e===P && heroMove?.find && heroActionPose();
       const lean=searching?.findContact?searching.shift*.85:0;
       const facing=e.ang+(searching?.turn||0);
@@ -5312,7 +5313,7 @@ function render() {
   for (let i = 0; i + 1 < py0.length; i++) { const a = py0[i], b = py0[i + 1]; if (!inView(a.x, a.y, 600) && !inView(b.x, b.y, 600)) continue; [-6, 0, 6].forEach(o => { ctx.beginPath(); ctx.moveTo(a.x + 10 + o, a.y + 10 - o); ctx.quadraticCurveTo((a.x + b.x) / 2 + 10 + o, (a.y + b.y) / 2 + 30, b.x + 10 + o, b.y + 10 - o); ctx.stroke(); }); }
   ctx.restore();
   if (perspective && ART) drawCheckpointSpan(inView);
-  drawCloudShadows();
+  drawSkyShade(vx,vy,vw,vh);
   ctx.globalAlpha = 1;
   if(!winterFloor(P.x,P.y))for (const c of crows) {
     drawFlyingCrow(c);
@@ -5544,14 +5545,6 @@ function shelterPlace(e,avoid){
   return nearest && {x:nearest.x,y:nearest.y,house:nearest.house.ok};
 }
 /* ---------- отрисовка атмосферы ---------- */
-function drawCloudShadows() {
-  if (WX.cloud < 0.2) return;
-  WX.clouds.forEach(c => {
-    const g = ctx.createRadialGradient(c.x, c.y, c.r * 0.2, c.x, c.y, c.r);
-    g.addColorStop(0, 'rgba(0,0,0,' + (WX.cloud * 0.22) + ')'); g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g; ctx.fillRect(c.x - c.r, c.y - c.r, c.r * 2, c.r * 2);
-  });
-}
 function drawBubbles(inView) {
   drawResidentCaption(inView);return;
 }
@@ -12106,9 +12099,11 @@ function paintHouseShadow(g,h){
   hull.moveTo(x,y);hull.lineTo(x+w,y);hull.lineTo(x+w+vx,y+vy);
   hull.lineTo(x+w+vx,y+d+vy);hull.lineTo(x+vx,y+d+vy);hull.lineTo(x,y+d);hull.closePath();
   g.save();g.fillStyle='#404f60';
-  // The far edge of a tall shadow is softer than the line at the wall.
-  g.filter=`blur(${Math.round(5+rise*.08)}px)`;g.globalAlpha=.22;g.fill(hull);
-  g.filter='blur(2px)';g.globalAlpha=.22;g.fill(hull);
+  // The far edge of a tall shadow is softer than the line at the wall. Blur is
+  // in canvas pixels: the shadow layer is baked at half resolution.
+  const unit=g.getTransform().a;
+  g.filter=`blur(${((5+rise*.08)*unit).toFixed(1)}px)`;g.globalAlpha=.22;g.fill(hull);
+  g.filter=`blur(${(2*unit).toFixed(1)}px)`;g.globalAlpha=.22;g.fill(hull);
   g.restore();
 }
 // Gable roofs are painted with the ridge across the canvas at depth/2 and the
@@ -12173,6 +12168,119 @@ function paintIcicles(g,len,rand){
     g.fillStyle='rgba(225,236,242,.8)';g.fillRect(x-3,0,count*4+6,1.6);
     x+=7+rand()*(cluster?26:18);
   }
+}
+
+// Небо: солнечно, малооблачно или облачно. Облачность берётся из того же
+// календаря, что и снегопады (зерно S.flags.snowSeed), поэтому в сохранении
+// ничего нового нет. Перед снегопадом и во время него небо затянуто, в метель
+// солнца нет. Облачность меняет только вид: тени от солнца, блёстки на снегу,
+// тени облаков на земле и общий свет дня. Ночью вид прежний.
+const skyTypes={
+  clear:{label:'Солнечно',cover:0},
+  partly:{label:'Малооблачно',cover:.45},
+  overcast:{label:'Облачно',cover:.9}
+};
+const skyBlock=180;
+function skyBlockCover(block,seed){
+  const roll=hash2(block+seed,211);
+  return roll<.45?skyTypes.clear.cover:roll<.78?skyTypes.partly.cover:skyTypes.overcast.cover;
+}
+function skyCover(t=S.min){
+  const f=S.flags,o=f.testWeather;
+  let cover;
+  if(o && t<o.until)cover=skyTypes[o.mode]?skyTypes[o.mode].cover:snowfallTypes[o.mode]?1:0;
+  else{
+    // Погода держится часа три, к концу срока плавно переходит в следующую.
+    const seed=f.snowSeed||1,pos=t/skyBlock,block=Math.floor(pos),k=clamp((pos-block-.8)/.2,0,1);
+    cover=lerp(skyBlockCover(block,seed),skyBlockCover(block+1,seed),k*k*(3-2*k));
+    for(let n=Math.floor(t/320)-1;n<=Math.floor(t/320)+1;n++){
+      const ev=snowWindow(n);
+      cover=Math.max(cover,clamp((t-ev.start+40)/30,0,1)*clamp((ev.start+ev.length+25-t)/20,0,1));
+    }
+  }
+  const stage=f.blizzard?.stage;
+  if(stage && stage!=='calm')cover=Math.max(cover,stage==='warning'?.85:1);
+  return cover;
+}
+let skyNowAt=null,skyNowCover=0;
+function skyNow(){
+  if(skyNowAt!==S.min){skyNowAt=S.min;skyNowCover=skyCover(S.min);}
+  return skyNowCover;
+}
+// Облака плывут по ветру. Доля неба в облаках задаёт порог по шуму облаков.
+function cloudDrift(){
+  const k=environmentTime*(8+10*WX.wind);
+  return [k*.93,k*.36];
+}
+function skyThreshold(cover){return .79-.56*cover;}
+// 1 — точка на солнце, 0 — в тени облака.
+function cloudSun(x,y){
+  const cover=skyNow();
+  if(cover<.03)return 1;
+  if(cover>.97)return 0;
+  const [dx,dy]=cloudDrift(),u=x-dx,v=y-dy;
+  const n=.62*vnoise(u,v*1.4,700)+.38*vnoise(u*1.3+917,v,260),th=skyThreshold(cover);
+  const k=clamp((th+.05-n)/.1,0,1);
+  return k*k*(3-2*k);
+}
+// Маска солнца на крупной сетке, выровненной по миру: её растягивают на кадр.
+const skyCell=32,skyMask={sun:winterCanvas(1,1),shade:winterCanvas(1,1),key:''};
+function skyMaskFor(vx,vy,vw,vh){
+  const gx=Math.floor(vx/skyCell)-1,gy=Math.floor(vy/skyCell)-1;
+  const cols=Math.ceil(vw/skyCell)+3,rows=Math.ceil(vh/skyCell)+3;
+  const key=[gx,gy,cols,rows,environmentTime,S.min].join();
+  if(skyMask.key!==key){
+    skyMask.key=key;
+    for(const c of [skyMask.sun,skyMask.shade])if(c.width!==cols || c.height!==rows){c.width=cols;c.height=rows;}
+    const sg=skyMask.sun.getContext('2d'),hg=skyMask.shade.getContext('2d');
+    const sun=sg.createImageData(cols,rows),shade=hg.createImageData(cols,rows);
+    for(let j=0;j<rows;j++)for(let i=0;i<cols;i++){
+      const s=cloudSun((gx+i+.5)*skyCell,(gy+j+.5)*skyCell),p=(j*cols+i)*4;
+      sun.data[p+3]=Math.round(255*s);
+      shade.data[p]=58;shade.data[p+1]=70;shade.data[p+2]=86;shade.data[p+3]=Math.round(255*(1-s));
+    }
+    sg.putImageData(sun,0,0);hg.putImageData(shade,0,0);
+  }
+  // Ячейка покрывает квадрат вокруг своей точки: картинку сдвигаем на полклетки.
+  return {x:(gx+.5)*skyCell-skyCell/2,y:(gy+.5)*skyCell-skyCell/2,w:cols*skyCell,h:rows*skyCell};
+}
+// Тени деревьев, домов и предметов и солнечная доля светотени снега запечены
+// отдельным слоем (atlasTerrainChunk).
+// На солнце слой виден целиком, в тени облака гаснет, в пасмурный день его нет.
+const castShadeC=winterCanvas(1,1);
+function drawCastShadows(g,vx,vy,vw,vh){
+  if(!SHADOWS)return;
+  const cover=skyNow();
+  if(cover>.97)return;
+  const clear=cover<.03;
+  let target=g;
+  if(!clear){
+    const w=Math.ceil(vw/2)+2,h=Math.ceil(vh/2)+2;
+    if(castShadeC.width!==w || castShadeC.height!==h){castShadeC.width=w;castShadeC.height=h;}
+    target=castShadeC.getContext('2d');
+    target.setTransform(1,0,0,1,0,0);target.clearRect(0,0,w,h);
+    target.setTransform(.5,0,0,.5,-vx/2,-vy/2);
+  }
+  for(let j=Math.floor(vy/atlasChunk);j<Math.ceil((vy+vh)/atlasChunk);j++)
+    for(let i=Math.floor(vx/atlasChunk);i<Math.ceil((vx+vw)/atlasChunk);i++){
+      const c=atlasChunks.get(i+','+j);
+      // Без запаса в один пиксель: на стыке кусков тень не ложится дважды.
+      if(c?.shadow)target.drawImage(c.shadow,0,0,atlasChunk/2,atlasChunk/2,i*atlasChunk,j*atlasChunk,atlasChunk,atlasChunk);
+    }
+  if(clear)return;
+  const m=skyMaskFor(vx,vy,vw,vh);
+  target.save();target.globalCompositeOperation='destination-in';
+  target.drawImage(skyMask.sun,m.x,m.y,m.w,m.h);target.restore();
+  g.drawImage(castShadeC,vx,vy,castShadeC.width*2,castShadeC.height*2);
+}
+// Тени облаков на земле, крышах и людях; в пасмурный день — ровный серый день.
+function drawSkyShade(vx,vy,vw,vh){
+  if(winterFloor(P.x,P.y))return;
+  const day=clamp(1-darkness()/.5,0,1),cover=skyNow();
+  if(!day || cover<.03)return;
+  const m=skyMaskFor(vx,vy,vw,vh);
+  ctx.save();ctx.globalAlpha=.19*day;
+  ctx.drawImage(skyMask.shade,m.x,m.y,m.w,m.h);ctx.restore();
 }
 
 let layingFire=null;
@@ -13528,7 +13636,7 @@ function changeFieldWeather(mode){
   if(mode==='auto')delete S.flags.testWeather;
   else S.flags.testWeather={mode,until:S.min+60};
   s.until=Math.max(s.until||0,S.min+60);
-  return mode==='auto'?'Восстановлен календарь погоды.':snowfallTypes[mode]?snowfallTypes[mode].label+' на один игровой час.':'Ясно на один игровой час.';
+  return mode==='auto'?'Восстановлен календарь погоды.':(snowfallTypes[mode]||skyTypes[mode]||skyTypes.clear).label+' на один игровой час.';
 }
 function summonFieldAnimal(species){
   if(winterFloor(P.x,P.y)||S.flags.stationDeck||S.flags.onLookout)return 'Выйдите на открытое место.';
@@ -13572,7 +13680,7 @@ function drawFieldAdmin(){
     const field=el('fieldset','admin-row');field.append(el('legend','',label));host.append(field);return field;
   }
   const weather=group('Погода');
-  for(const [value,label] of [['clear','Ясно'],...Object.entries(snowfallTypes).map(([id,snow])=>[id,snow.label]),['warning','Подход метели'],['front','Удар фронта'],['auto','По календарю']]){
+  for(const [value,label] of [...Object.entries(skyTypes).map(([id,sky])=>[id,sky.label]),...Object.entries(snowfallTypes).map(([id,snow])=>[id,snow.label]),['warning','Подход метели'],['front','Удар фронта'],['auto','По календарю']]){
     action(weather,label,()=>changeFieldWeather(value));
   }
   const kit=group('Рюкзак'),select=document.createElement('select');
@@ -17807,7 +17915,15 @@ function snowOpenness(ox,oy,n,step){
 // светлый, от солнца в тени. Широкие наносы в глубине — слабая светотень.
 // На открытых местах поверх лежат пологие заструги.
 // Глубина снега для ходьбы (forestDepth) не меняется: это только картинка.
-function forestRelief(g,l,t){
+// sun — слой теней от солнца (sky.js): в нём доля светотени, которая видна
+// только на солнце. Под облаком снег освещён ровнее и рельеф мягче.
+const reliefAmbient=.4;
+function forestRelief(g,l,t,sun=null){
+  const put=(image,x,y,w,h)=>{
+    if(!sun){g.drawImage(image,x,y,w,h);return;}
+    g.save();g.globalAlpha*=reliefAmbient;g.drawImage(image,x,y,w,h);g.restore();
+    sun.save();sun.globalAlpha*=1-reliefAmbient;sun.drawImage(image,x,y,w,h);sun.restore();
+  };
   const step=10,n=Math.ceil(atlasChunk/step)+3,c=winterCanvas(n,n),b=c.getContext('2d');
   const N=(n+2)*(n+2),img=b.createImageData(n,n),z=new Float32Array(N),bank=new Float32Array(N),patch=new Float32Array(N);
   // Anchor samples to world space and draw a one-sample apron across chunk seams.
@@ -17825,7 +17941,7 @@ function forestRelief(g,l,t){
     img.data[p]=shade>0?250:92;img.data[p+1]=shade>0?248:111;img.data[p+2]=shade>0?240:131;
     img.data[p+3]=Math.abs(shade)*255;
   }
-  b.putImageData(img,0,0);g.drawImage(c,ox-step/2,oy-step/2,n*step,n*step);
+  b.putImageData(img,0,0);put(c,ox-step/2,oy-step/2,n*step,n*step);
   // Заструги на сетке 3 px, выровненной по миру, чтобы гребни не рвались на стыках кусков.
   const fine=3,m=Math.ceil((atlasChunk+step)/fine)+2,fx=Math.floor(l/fine)*fine-fine,fy=Math.floor(t/fine)*fine-fine;
   const h=new Float32Array((m+2)*(m+2)),w=new Float32Array((m+2)*(m+2));
@@ -17844,7 +17960,7 @@ function forestRelief(g,l,t){
     if(lit>0){px.data[p]=255;px.data[p+1]=253;px.data[p+2]=247;px.data[p+3]=Math.min(.3,lit)*255;}
     else{px.data[p]=112;px.data[p+1]=131;px.data[p+2]=152;px.data[p+3]=Math.min(.2,-lit*.75)*255;}
   }
-  cg.putImageData(px,0,0);g.drawImage(crest,fx-fine/2,fy-fine/2,m*fine,m*fine);
+  cg.putImageData(px,0,0);put(crest,fx-fine/2,fy-fine/2,m*fine,m*fine);
 }
 function snowAtBoots(actor){
   let sample=bootDepthCache.get(actor);
@@ -17855,8 +17971,8 @@ function snowAtBoots(actor){
   }
   return sample.depth;
 }
-function drawForestSnow(g,l,t,r,bottom){
-  forestRelief(g,l,t);
+function drawForestSnow(g,l,t,r,bottom,sun=null){
+  forestRelief(g,l,t,sun);
   for(let j=Math.floor((t-180)/snowCell);j<=Math.floor((bottom+150)/snowCell);j++)
     for(let i=Math.floor((l-180)/snowCell);i<=Math.floor((r+150)/snowCell);i++){
       const bank=forestBank(i,j);if(!bank)continue;
@@ -18135,7 +18251,7 @@ function snowSunlight(){
   return clamp(1-darkness()/.5,0,1);
 }
 function drawSnowGlints(g,vx,vy,vw,vh){
-  const sun=snowSunlight();if(!sun)return;
+  const sun=snowSunlight();if(!sun || skyNow()>.97)return;
   const time=performance.now()/1000,view=(cam.x*.031+cam.y*.047);
   g.save();g.globalCompositeOperation='lighter';g.fillStyle='#fff3d6';
   for(let j=Math.floor(vy/glintCell);j<=Math.floor((vy+vh)/glintCell);j++)
@@ -18145,7 +18261,8 @@ function drawSnowGlints(g,vx,vy,vw,vh){
       const flash=Math.sin(seed*91+view*(1+seed)+time*(.35+seed));
       if(flash<.8)continue;
       if(glintDepth(x,y)<.62)continue;
-      const a=sun*(flash-.8)/.2,r=.9+seed*1.5;
+      const a=sun*(flash-.8)/.2*cloudSun(x,y),r=.9+seed*1.5;
+      if(a<.01)continue;
       g.globalAlpha=.75*a;g.beginPath();g.arc(x,y,r*.6,0,6.28);g.fill();
       g.globalAlpha=.32*a;g.fillRect(x-r*1.7,y-.25,r*3.4,.5);g.fillRect(x-.25,y-r*1.7,.5,r*3.4);
     }
@@ -24431,6 +24548,9 @@ function atlasTerrainChunk(cx,cy,pad=0){
   const c=winterCanvas(atlasChunk+pad,atlasChunk+pad),g=c.getContext('2d'),l=cx*atlasChunk,t=cy*atlasChunk,r=l+c.width,b=t+c.height;
   g.translate(-l,-t);
   const near=(x,y,pad)=>x*T>=l-pad && x*T<=r+pad && y*T>=t-pad && y*T<=b+pad;
+  // Тени от солнца — отдельный слой в половинном разрешении: облака гасят его (sky.js).
+  const shade=winterCanvas(Math.ceil(c.width/2),Math.ceil(c.height/2)),sg=shade.getContext('2d');
+  sg.setTransform(.5,0,0,.5,-l/2,-t/2);c.shadow=shade;
   const snow=district.surface.powder;
   g.fillStyle=snow;g.fillRect(l,t,c.width,c.height);
   for(let j=cy-1;j<=cy+1;j++)for(let i=cx-1;i<=cx+1;i++){
@@ -24447,7 +24567,7 @@ function atlasTerrainChunk(cx,cy,pad=0){
       const f=g.createRadialGradient(0,0,0,0,0,1);f.addColorStop(0,n%3?'#f3f5f331':'#5b708221');f.addColorStop(1,'transparent');g.fillStyle=f;g.fillRect(-1,-1,2,2);g.restore();
     }
   }
-  drawForestSnow(g,l,t,r,b);
+  drawForestSnow(g,l,t,r,b,SHADOWS?sg:null);
   if(near(lakeShape[0],lakeShape[1],185*T))paintLakeSurface(g,l,t,r,b);
   const marsh=l<169*T && r>55*T && t<355*T && b>237*T;
   if(near(61,95,155))westGround(g);
@@ -24468,10 +24588,10 @@ function atlasTerrainChunk(cx,cy,pad=0){
     if(prop.burial)paintFrozenBerth(g,prop);
     else {
       if(prop.key==='netrack' || prop.key==='wood')shelterGround(g,prop);
-      paintPropShadow(g,prop);
+      paintPropShadow(sg,prop);
     }
   }
-  for(const h of HOUSES)if(near(h.x+h.w/2,h.y+h.h/2,(h.w+h.h)*T))paintHouseShadow(g,h);
+  for(const h of HOUSES)if(near(h.x+h.w/2,h.y+h.h/2,(h.w+h.h)*T))paintHouseShadow(sg,h);
   for(const h of HOUSES)if(h.flat?.n===1 && near(h.x+h.w/2,h.y+h.h,80))apartmentPorch(g,h);
   for(const tree of treesInRect(l-100,t-100,r+100,b+100)){
     const {x,y,size,art}=tree;g.save();g.translate(x,y);
@@ -24481,7 +24601,7 @@ function atlasTerrainChunk(cx,cy,pad=0){
       const u=Math.cos(a)*rad,v=Math.sin(a)*rad*.62;
       beam(g,u,v,u+rand()*3.2-1.6,v+rand()*2.1-1,.55+rand()*.55,'#70674f68');
     }
-    if(SHADOWS){g.save();g.globalAlpha=.32;g.transform(.91,0,.16,.78,size*.14,size*.15);g.drawImage(art.shadow,-size/2,-size/2,size,size);g.restore();}
+    if(SHADOWS){sg.save();sg.translate(x,y);sg.globalAlpha=.32;sg.transform(.91,0,.16,.78,size*.14,size*.15);sg.drawImage(art.shadow,-size/2,-size/2,size,size);sg.restore();}
     g.scale(1,.76);const f=g.createRadialGradient(0,0,1,0,0,size*.19);
     f.addColorStop(0,'#4b4940cf');f.addColorStop(.4,'#64645583');f.addColorStop(1,'transparent');g.fillStyle=f;g.fillRect(-size*.2,-size*.2,size*.4,size*.4);g.restore();
   }
@@ -24506,7 +24626,7 @@ function prefetchAtlasGround(x,y,w,h){
   const cx=x+w/2,cy=y+h/2,hd=atlasHeading;
   if(hd.cx!==null){hd.x=hd.x*.9+(cx-hd.cx)*.1;hd.y=hd.y*.9+(cy-hd.cy)*.1;}
   hd.cx=cx;hd.cy=cy;
-  if(atlasRaster){atlasSink.getContext('2d').drawImage(atlasRaster,0,0,1,1);atlasRaster=null;return;}
+  if(atlasRaster){const sink=atlasSink.getContext('2d');sink.drawImage(atlasRaster,0,0,1,1);sink.drawImage(atlasRaster.shadow,0,0,1,1);atlasRaster=null;return;}
   const speed=Math.hypot(hd.x,hd.y);
   if(speed<.2 || atlasChunks.size>=36)return;
   const m=atlasChunk/2,ux=hd.x/speed,uy=hd.y/speed;let best=null,near=Infinity;
@@ -28930,6 +29050,7 @@ function winterGround(vx,vy,vw,vh){
     drawAtlasGround(ctx,vx,vy,vw,vh);
     drawFreshGround(ctx,vx,vy,vw,vh);
     drawFireThaws(ctx,vx,vy,vw,vh);
+    drawCastShadows(ctx,vx,vy,vw,vh);
     drawSnowGlints(ctx,vx,vy,vw,vh);
   }
   district.levels.forEach((r,i)=>{
