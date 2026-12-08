@@ -12087,6 +12087,94 @@ function heroNightGlow(g,dx,dy){
   g.fillStyle=glow;g.fillRect(x-heroGlowReach,y-heroGlowReach,heroGlowReach*2,heroGlowReach*2);
 }
 
+// Houses stand in the same low north-western sun as trees and yard gear:
+// the far slope of a gable is in shade, the eaves shade the top of the walls,
+// and each building throws its shadow onto the snow to the south-east.
+const houseSun={x:.62,y:.78};
+function houseGabled(h){return !!(h.cabin || h===fishingHouse || h.loadingBay || h===stationHouse);}
+function houseShadowRise(h){
+  const storeys=h.storeys||1;
+  return houseGabled(h)?40:26+23*(storeys-1);
+}
+// Baked into the terrain chunk under the house: the hull of the footprint and
+// the footprint pushed down-sun. Walls and the roof cover the part beneath them.
+function paintHouseShadow(g,h){
+  if(!SHADOWS)return;
+  const x=h.x*T,y=h.y*T,w=h.w*T,d=h.h*T,rise=houseShadowRise(h);
+  const vx=houseSun.x*rise,vy=houseSun.y*rise;
+  const hull=new Path2D();
+  hull.moveTo(x,y);hull.lineTo(x+w,y);hull.lineTo(x+w+vx,y+vy);
+  hull.lineTo(x+w+vx,y+d+vy);hull.lineTo(x+vx,y+d+vy);hull.lineTo(x,y+d);hull.closePath();
+  g.save();g.fillStyle='#404f60';
+  // The far edge of a tall shadow is softer than the line at the wall.
+  g.filter=`blur(${Math.round(5+rise*.08)}px)`;g.globalAlpha=.22;g.fill(hull);
+  g.filter='blur(2px)';g.globalAlpha=.22;g.fill(hull);
+  g.restore();
+}
+// Gable roofs are painted with the ridge across the canvas at depth/2 and the
+// upper half towards the sun: north, or west on a north-south ridge.
+function gableSlopeLight(g,width,depth,vertical){
+  const ridge=depth/2,shade=vertical?.26:.36,lit=vertical?.08:.13;
+  const fall=g.createLinearGradient(0,ridge,0,depth-3);
+  fall.addColorStop(0,`rgba(52,66,86,${shade})`);fall.addColorStop(1,`rgba(52,66,86,${shade*.78})`);
+  g.fillStyle=fall;g.fillRect(2,ridge,width-6,depth/2-5);
+  const glow=g.createLinearGradient(0,ridge,0,2);
+  glow.addColorStop(0,`rgba(255,250,238,${lit})`);glow.addColorStop(1,`rgba(255,250,238,${lit*.45})`);
+  g.fillStyle=glow;g.fillRect(2,2,width-6,ridge-2);
+  // A bright lip on the sunny side of the ridge and a crisp line on the shaded side.
+  g.fillStyle='rgba(250,248,240,.42)';g.fillRect(2,ridge-4.2,width-6,1.6);
+  g.fillStyle='rgba(36,44,56,.46)';g.fillRect(2,ridge+2.6,width-6,1.6);
+}
+// Wind-packed snow along both eaves: an uneven rim with a dark drip edge under it.
+function gableEaveSnow(g,width,depth,seed){
+  const rand=mulberry32(seed),snow=district.snowStamp;
+  for(const edge of [0,1]){
+    const y=edge?depth-4:3,out=edge?1:-1;
+    g.fillStyle='rgba(38,46,56,.38)';g.fillRect(2,y+out*2.2-.6,width-6,1.3);
+    for(let x=0;x<width-6;){
+      const span=10+rand()*26,thick=2.2+rand()*3.6;
+      g.save();g.globalAlpha=.42+rand()*.32;
+      g.drawImage(snow,x-3,y-thick/2+out*(rand()*.8),span+6,thick);g.restore();
+      x+=span*(.55+rand()*.4);
+    }
+  }
+}
+// The overhang darkens the top courses of every wall. Heated gables drip and
+// freeze along the eave walls into icicles of uneven length.
+function houseEaves(){
+  for(const h of HOUSES){
+    if(!h.residenceWalls || h.storeys>1)continue;
+    const gable=houseGabled(h),vertical=h.cabin?.ridge==='vertical';
+    const heated=gable && h.rooftop?.length>0;
+    for(let side=0;side<4;side++){
+      const tex=h.residenceWalls[side];if(!tex || tex.eaved)continue;
+      const g=tex.getContext('2d'),len=tex.width;tex.eaved=true;
+      const away=side===2 || side===1;
+      const band=g.createLinearGradient(0,0,0,away?26:18);
+      band.addColorStop(0,`rgba(22,26,32,${away?.62:.5})`);band.addColorStop(1,'rgba(22,26,32,0)');
+      g.fillStyle=band;g.fillRect(0,0,len,away?26:18);
+      if(away){g.fillStyle='rgba(40,52,70,.14)';g.fillRect(0,0,len,tex.height);}
+      const eave=vertical?side%2===1:side%2===0;
+      if(heated && eave)paintIcicles(g,len,mulberry32(h.x*59+h.y*23+side*7));
+    }
+  }
+}
+function paintIcicles(g,len,rand){
+  for(let x=6+rand()*8;x<len-6;){
+    const cluster=rand()<.34,count=cluster?2+Math.floor(rand()*4):1;
+    for(let n=0;n<count;n++){
+      const u=x+n*(2.6+rand()*2.4),long=5+rand()**1.6*(cluster?30:16),half=1+rand()*1.1;
+      const ice=g.createLinearGradient(u,0,u,long);
+      ice.addColorStop(0,'rgba(238,246,250,.95)');ice.addColorStop(.6,'rgba(200,222,236,.8)');ice.addColorStop(1,'rgba(170,198,220,.35)');
+      g.fillStyle=ice;g.beginPath();g.moveTo(u-half,0);g.lineTo(u+half,0);g.lineTo(u+half*.15,long);g.closePath();g.fill();
+      g.fillStyle='rgba(255,255,255,.7)';g.fillRect(u-half*.6,0,.6,long*.55);
+    }
+    // A thin frozen rim joins the icicles under the eave.
+    g.fillStyle='rgba(225,236,242,.8)';g.fillRect(x-3,0,count*4+6,1.6);
+    x+=7+rand()*(cluster?26:18);
+  }
+}
+
 let layingFire=null;
 const coldAshMinutes=30;
 function clearColdFires(){
@@ -21247,11 +21335,13 @@ function fishingRoof(h){
   const vertical=h.cabin?.ridge==='vertical';
   const width=vertical?d:w,depth=vertical?w:d;
   g.save();
-  if(vertical){g.translate(w,0);g.rotate(Math.PI/2);}
+  // A north-south ridge turns the photographed sunny slope to the west.
+  if(vertical){g.translate(0,d);g.rotate(-Math.PI/2);}
   g.drawImage(winterGable(h.mat==='slate'?'c1_roof_slate':'c1_roof_plank'),0,0,width,depth);
   roofWeathering(g,width,depth,h.mat==='slate'?'sheet':'planks',h.x*17+h.y,.74);
   roofPowder(g,width,depth,h.x*313+h.y);
-  g.fillStyle='#50617633';g.fillRect(2,depth/2,width-6,depth/2-5);
+  gableSlopeLight(g,width,depth,vertical);
+  gableEaveSnow(g,width,depth,h.x*29+h.y*13);
   const rand=mulberry32(h.x*107+h.y*41);
   for(let x=2;x<width-4;){
     const span=Math.min(width-4-x,16+rand()*33);
@@ -21597,6 +21687,7 @@ function stationRoof(){
   h.storeys=1;h.rooftop=stoveStack(h);
   const c=winterCanvas(w,d),g=c.getContext('2d');
   g.drawImage(district.images.stationRoofSheet,0,0,w,d);
+  gableSlopeLight(g,w,d,false);gableEaveSnow(g,w,d,h.x*29+h.y*13);
   return c;
 }
 const stationBoards=new Map();
@@ -24332,6 +24423,7 @@ function atlasTerrainChunk(cx,cy,pad=0){
       paintPropShadow(g,prop);
     }
   }
+  for(const h of HOUSES)if(near(h.x+h.w/2,h.y+h.h/2,(h.w+h.h)*T))paintHouseShadow(g,h);
   for(const h of HOUSES)if(h.flat?.n===1 && near(h.x+h.w/2,h.y+h.h,80))apartmentPorch(g,h);
   for(const tree of treesInRect(l-100,t-100,r+100,b+100)){
     const {x,y,size,art}=tree;g.save();g.translate(x,y);
@@ -28836,6 +28928,7 @@ function winterRoofs(){
     ROOFS.push(residenceRoof(h));
     h.roofSurface=[h.w*T+4,h.h*T+4];
   }
+  houseEaves();
 }
 function winterChartFloor(r){
   if(r.chartPlan)return r.chartPlan;
