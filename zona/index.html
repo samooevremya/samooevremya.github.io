@@ -4320,7 +4320,7 @@ function update(dt) {
   if (P.alive) updatePlayer(dt);
   if(P.alive)stepOnPit(dt,oldX,oldY);
   if(P.alive)brushWinterBranches(P,oldX,oldY,dt);
-  tickSelfCare(dt);tickHeroActions(dt);tickOutdoorGestures(dt);
+  tickSelfCare(dt);tickHeroActions(dt);tickOutdoorGestures(dt);tickCameraZoom(dt);
   updateBodies(dt);
   if (!P.alive && deathT > 0) { deathT -= dt; if (deathT <= 0) onDeath(); }
   winterWeather(dt,P.sprinting?Math.min(20,Math.hypot(P.x-oldX,P.y-oldY)):0);
@@ -4436,7 +4436,7 @@ function focusGun(){
   return !pickingFirewood() && IN.touch && firePrefs.mode==='focus' && w && !w.melee;
 }
 function focusCandidate(e,dir,W,cone){
-  if(!e?.alive || e===P || Math.abs((e.x-cam.x)*Z)>=VW/2 || Math.abs((e.y-cam.y)*Z)>=VH/2)return false;
+  if(!e?.alive || e===P || Math.abs((e.x-cam.x)*ZFIELD)>=VW/2 || Math.abs((e.y-cam.y)*ZFIELD)>=VH/2)return false;
   return Math.abs(angD(dir,bearingTo(e)))<=cone && targetInSight(e,W,true);
 }
 function selectFrontTarget(dir,W,cone){
@@ -4723,8 +4723,8 @@ function sizeWorldCanvas() {
   DPR = Math.min(window.devicePixelRatio || 1, limit);
   cv.width = Math.round(VW * DPR); cv.height = Math.round(VH * DPR);
 }
-let VW = 800, VH = 600, DPR = 1, Z = 1;
-const ZNEAR = 1.25; let HUDZ = 1;   // камера как в референсе: дом ≈ четверть ширины экрана
+let VW = 800, VH = 600, DPR = 1, Z = 1, ZFIELD = 1, zoomNear = 1, zoomFixed = false;
+const ZNEAR = 1.25, touchCameraNear = 1.45; let HUDZ = 1;   // камера как в референсе: дом ≈ четверть ширины экрана
 const cam = { x: 0, y: 0 };
 const lightC = document.createElement('canvas'), lctx = lightC.getContext('2d');
 let grainPattern = null;
@@ -4879,7 +4879,9 @@ function resize() {
   VW = window.innerWidth; VH = window.innerHeight;
   sizeWorldCanvas();
   cv.style.width = VW + 'px'; cv.style.height = VH + 'px';
-  Z = clamp(Math.min(VW, VH) / 430, 0.5, 1.35) * ZNEAR;   // большой Кордон: камера ближе, как в референсе; на низком окне — дальше
+  // ZFIELD — полевой масштаб: по нему считаются механики «виден ли на экране». Z — текущий масштаб кадра.
+  ZFIELD = clamp(Math.min(VW, VH) / 430, 0.5, 1.35) * ZNEAR;
+  zoomNear = Math.max(ZFIELD, touchCameraNear);
   // маленькое окно (сайт с панелями браузера): весь HUD пропорционально уменьшается, чтобы не наезжал друг на друга
   const hz = clamp(VW >= VH ? Math.min(VW / 640, VH / 360, 1) : Math.min(VW / 360, VH / 640, 1), 0.5, 1); HUDZ = hz;
   for (const el of document.querySelectorAll('.hud.zh, .touch.zt')) {
@@ -4887,7 +4889,8 @@ function resize() {
     if (hz < 0.99) Object.assign(el.style, { zoom: hz, inset: '0 auto auto 0', width: VW / hz + 'px', height: VH / hz + 'px' });
     else Object.assign(el.style, { zoom: '', inset: '', width: '', height: '' });
   }
-  { const zq = /[#&]z=([\d.]+)/.exec(location.hash); if (zq) Z = clamp(+zq[1], 0.6, 2.5); }   // проверка масштаба камеры: #z=1.6
+  { const zq = /[#&]z=([\d.]+)/.exec(location.hash); zoomFixed = !!zq; if (zq) ZFIELD = zoomNear = clamp(+zq[1], 0.6, 2.5); }   // проверка масштаба камеры: #z=1.6
+  Z = zoomFixed || !IN.touch ? ZFIELD : clamp(Z, ZFIELD, zoomNear);
   lightC.width = Math.ceil(VW / 2); lightC.height = Math.ceil(VH / 2);
   vignetteC = document.createElement('canvas'); vignetteC.width = 256; vignetteC.height = 256;
   const v = vignetteC.getContext('2d'), g = v.createRadialGradient(128, 128, 70, 128, 128, 182);
@@ -5374,10 +5377,9 @@ function render() {
     clipRoofsFromLight(lctx,vx,vy,vw,vh,inView);
     liftWinterLights(lctx,inView);
     if(P.alive){
-      if(visibleHeroLight()){
-          const [dx,dy]=S.flags.onLookout?lookoutOffset(P.y):S.flags.stationDeck?bridgeOffset(P.y,false,true):winterStairOffset(P);
-          lctx.save();lctx.translate(dx,dy);winterFlashlight(lctx,P);lctx.restore();
-        }
+      const [dx,dy]=S.flags.onLookout?lookoutOffset(P.y):S.flags.stationDeck?bridgeOffset(P.y,false,true):winterStairOffset(P);
+      heroNightGlow(lctx,dx,dy);
+      if(visibleHeroLight()){lctx.save();lctx.translate(dx,dy);winterFlashlight(lctx,P);lctx.restore();}
     }
     for(const e of vis)if(e!==P && e.kind==='human' && !e.sit && !e.captive && e.fac!=='bandit' && e.sid!=='sid')
       shadedLight(lctx,e,false,{x:e.x,y:e.y,r:180,z:34,size:1.5,ang:e.ang,half:.35,carrier:e},b=>castLight(b,e,e.ang,.35,180,.70));
@@ -12048,6 +12050,43 @@ function outdoorPose(){
     hands:side>0?[null,[9,7]]:[[-9,7],null]};
 }
 
+// Камера телефона. В спокойной обстановке она ближе (zoomNear), чтобы люди и предметы читались.
+// В опасности (прицел, выстрел, попадание, волки рядом, кто-то напал) камера отъезжает к полевому масштабу ZFIELD.
+// Механики «виден ли на экране» (автонаведение, олень замечает героя, волки) всегда считают по ZFIELD.
+let cameraCalm=0;
+function cameraDanger(){
+  if(!P?.alive)return false;
+  if(IN.aimStick || IN.btnFire || IN.fire || IN.tapShot || P.lock || P.hitT>0)return true;
+  const w=VW/2/ZFIELD+60,h=VH/2/ZFIELD+60;
+  for(const e of ents){
+    if(!e.alive || e===P)continue;
+    if(e.tgt===P)return true;
+    if(e.species==='wolf' && Math.abs(e.x-P.x)<w && Math.abs(e.y-P.y)<h)return true;
+  }
+  return false;
+}
+function tickCameraZoom(dt){
+  const danger=cameraDanger();
+  cameraCalm=danger?0:cameraCalm+dt;
+  if(zoomFixed || !IN.touch){Z=ZFIELD;return;}
+  const near=cameraCalm>2.5,target=near?zoomNear:ZFIELD;
+  Z=lerp(Z,target,1-Math.exp(-dt*(near?1.6:5)));
+  if(Math.abs(Z-target)<.002)Z=target;
+}
+// Ночью вокруг героя слабо светлеет снег: глаза привыкли к темноте, и Виктор не сливается с землёй.
+// Рисуется в слое темноты: убирает часть затемнения, крыши остаются тёмными (их вырезает clipRoofsFromLight).
+const heroGlowReach=74,heroGlowStrength=.3;
+function heroNightGlow(g,dx,dy){
+  const night=darkness()/.8;
+  if(night<=.02)return;
+  const x=P.x+dx,y=P.y+dy,a=heroGlowStrength*night;
+  const glow=g.createRadialGradient(x,y,0,x,y,heroGlowReach);
+  glow.addColorStop(0,'rgba(0,0,0,'+a+')');
+  glow.addColorStop(.45,'rgba(0,0,0,'+a*.55+')');
+  glow.addColorStop(1,'rgba(0,0,0,0)');
+  g.fillStyle=glow;g.fillRect(x-heroGlowReach,y-heroGlowReach,heroGlowReach*2,heroGlowReach*2);
+}
+
 let layingFire=null;
 const coldAshMinutes=30;
 function clearColdFires(){
@@ -14830,7 +14869,7 @@ function wolfWounded(e){return e.woundedUntil>S.min;}
 function wolfResting(e){return wolfWounded(e) || e.fireShyUntil>S.min;}
 function wolfSight(){return 280+80*wolfBoldness();}
 function onScreen(x,y,pad){
-  return Math.abs(x-cam.x)*Z<VW/2+pad && Math.abs(y-cam.y)*Z<VH/2+pad;
+  return Math.abs(x-cam.x)*ZFIELD<VW/2+pad && Math.abs(y-cam.y)*ZFIELD<VH/2+pad;
 }
 
 // A lit fire holds wolves outside a ring. A lamp does the same only in the dark,
@@ -15425,8 +15464,8 @@ function deerThreat(e,dt){
     e.fright=null;
   }
   // Give players time to see the whole animal, including on the short axis of a phone.
-  const margin=32, radius=Math.min(215,Math.min(VW,VH)*.34/Z);
-  const visible=P.alive && Math.abs(e.x-cam.x)*Z<VW/2-margin && Math.abs(e.y-cam.y)*Z<VH/2-margin &&
+  const margin=32, radius=Math.min(215,Math.min(VW,VH)*.34/ZFIELD);
+  const visible=P.alive && Math.abs(e.x-cam.x)*ZFIELD<VW/2-margin && Math.abs(e.y-cam.y)*ZFIELD<VH/2-margin &&
     dE(e,P)<radius && seesActor(e,P,true) && clearNPCShot(e,P,true);
   e.noticeTime=visible ? Math.min(1.5,(e.noticeTime||0)+dt) : 0;
   return e.noticeTime>=1.5 ? P : null;
