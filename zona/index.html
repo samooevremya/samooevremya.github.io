@@ -5364,7 +5364,7 @@ function render() {
   const LW = lightC.width, LH = lightC.height;
   lctx.globalCompositeOperation = 'source-over'; lctx.clearRect(0, 0, LW, LH);
   if (dk > 0.02) {
-    const windows=paneSpill(inView);
+    const windows=windowSpills(inView);
     lctx.fillStyle = 'rgba(4,7,12,' + dk + ')'; lctx.fillRect(0, 0, LW, LH);
     lctx.globalCompositeOperation = 'destination-out';
     const hole = (x, y, r, a) => { const s = toS(x, y), rr = r * Z / 2; if (s[0] < -rr || s[1] < -rr || s[0] > LW + rr || s[1] > LH + rr) return; const g = lctx.createRadialGradient(s[0], s[1], 0, s[0], s[1], rr); g.addColorStop(0, 'rgba(0,0,0,' + a + ')'); g.addColorStop(1, 'rgba(0,0,0,0)'); lctx.fillStyle = g; lctx.beginPath(); lctx.arc(s[0], s[1], rr, 0, 6.28); lctx.fill(); };
@@ -5383,15 +5383,11 @@ function render() {
       shadedLight(lctx,e,false,{x:e.x,y:e.y,r:180,z:34,size:1.5,ang:e.ang,half:.35,carrier:e},b=>castLight(b,e,e.ang,.35,180,.70));
     for(const l of siteLights())if(inView(l.x,l.y,l.r))castLight(lctx,l,l.angle,l.half,l.r,.91);
       drawRoomLights(lctx,inView,false);
-      for(const pane of windows)windowGlow(lctx,pane,false);
+      for(const pane of windows)windowSpill(lctx,pane,false);
       for(const f of WORLD_FIRES)if(fireLit(f) && inView(f.x,f.y,200))
         winterFireBounce(lctx,f,false,dk);
     lctx.restore();
 
-    for(const pane of windows){
-      const [x,y]=roofPoint(pane.wallX,pane.wallY,.035);
-      hole(x,y,11,.24);
-    }
     if(humanMotionOn && layingFire?.struck && !layingFire.done){
       const match=hearthPose();
       if(match?.light){
@@ -5413,7 +5409,7 @@ function render() {
       for(const f of WORLD_FIRES)if(fireLit(f) && inView(f.x,f.y,205))
         winterFireBounce(ctx,f,true,dk);
       drawRoomLights(ctx,inView,true);
-      for(const pane of windows)windowGlow(ctx,pane,true);
+      for(const pane of windows)windowSpill(ctx,pane,true);
       ctx.restore();
   }
   for (const f of flashes) if (f.big) { const s = toS(f.x, f.y); const g = ctx.createRadialGradient(s[0] * 2, s[1] * 2, 0, s[0] * 2, s[1] * 2, 140 * Z); g.addColorStop(0, f.blue ? 'rgba(180,220,255,0.6)' : 'rgba(255,200,120,0.55)'); g.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = g; ctx.fillRect(0, 0, VW, VH); }
@@ -8030,7 +8026,7 @@ function wallTexture(h, side, len, wood, kind) {
   walls.set(key, c);
   return c;
 }
-function texturedFace(a, b, k, tex, light) {
+function texturedFace(a, b, k, tex) {
   // Sample the whole facade once. Narrow independently resampled bands flicker
   // as the camera makes the projected wall a fraction of a pixel taller.
   const u = roofPoint(...a,k), v = roofPoint(...b,k);
@@ -8043,7 +8039,6 @@ function texturedFace(a, b, k, tex, light) {
   ctx.drawImage(tex,0,0,1,tex.height,-overhang,0,overhang,tex.height);
   ctx.drawImage(tex,tex.width-1,0,1,tex.height,tex.width,0,overhang,tex.height);
   ctx.drawImage(tex,0,0);
-  if(light)light(ctx);
   lampShadowOnWall(a,b,tex);
   ctx.restore();
 }
@@ -8070,16 +8065,10 @@ function drawRaisedHouse(h, i) {
   const x = h.x * T, y = h.y * T, w = h.w * T, d = h.h * T;
   const k=roofLift(h), corners = [[x, y], [x + w, y], [x + w, y + d], [x, y + d]];
   const ends = [[0, 1], [1, 2], [3, 2], [0, 3]], vis = [cam.y<y, cam.x>x + w, cam.y > y + d, cam.x < x];
-  h.litPanes=[];
   for (let s = 0; s < 4; s++)
     if (vis[s]) {
       const [a, b] = ends[s];
-      const tex=wallTexture(h,s,s%2?d:w,h.mat!=='conc' && h.mat!=='depot','house');
-      const panes=h.facadePanes[s],u=panes?.[Math.floor((panes.length-1)/2)];
-      const lit=u!==undefined && (s===2 || s===(h.x+h.y)%2) && occupiedWindow(h);
-      const pane=lit?facadePane(h,s,u,corners[a]):null;
-      if(pane)h.litPanes.push(pane);
-      texturedFace(corners[a],corners[b],k,tex,pane?g=>glowingPane(g,u,pane.wallX,pane.wallY,pane.nx,pane.ny):null);
+      texturedFace(corners[a],corners[b],k,wallTexture(h,s,s%2?d:w,h.mat!=='conc' && h.mat!=='depot','house'));
     }
   lookoutPosts(h,x,y,w,d,k);
   const porch = h.entrances?.find(e => e.approach === 'porch');
@@ -8877,26 +8866,6 @@ function lookoutPosts(h,x,y,w,d,k){
   }
 }
 
-// Night lights belong to the room and its residents, including a resident at their doorstep.
-const nightRooms=new Map();
-let roomState=null,roomScanTime=-Infinity;
-function nightLamps(){
-  if(roomState===S && S.min>=roomScanTime && S.min-roomScanTime<1)return nightRooms;
-  roomState=S;roomScanTime=S.min;nightRooms.clear();
-  const people=ents.filter(e=>e!==P && e.alive && e.kind==='human' && !e.captive);
-  for(const h of HOUSES){
-    if(h.ruin)continue;
-    const x=h.x*T,y=h.y*T,w=h.w*T,d=h.h*T;
-    const inside=p=>p && p.x>x && p.x<x+w && p.y>y && p.y<y+d;
-    if(!people.some(e=>inside(e.home) || inside(e)))continue;
-    const lamp=h.roomBulb ||= {x:x+w*.48,y:y+d*.55,r:Math.min(140,Math.max(w,d)*.54),house:h};
-    nightRooms.set(h,lamp);
-  }
-  return nightRooms;
-}
-function occupiedWindow(h){
-  return inhabited && darkness()>=.14 && nightLamps().has(h);
-}
 function softLamp(g,x,y,rx,ry,strength,color){
   g.save();g.translate(x,y);g.scale(rx,ry);
   const fade=g.createRadialGradient(0,0,0,0,0,1);
@@ -8905,41 +8874,6 @@ function softLamp(g,x,y,rx,ry,strength,color){
   fade.addColorStop(1,'rgba('+color+',0)');
   g.fillStyle=fade;g.fillRect(-1,-1,2,2);g.restore();
 }
-function windowGlow(g,p,tint){
-  const along=26,depth=17;
-  softLamp(g,p.x+p.nx*3,p.y+p.ny*3,p.nx?depth:along,p.ny?depth:along,
-    tint?.11:.25,tint?'251,204,149':'0,0,0');
-}
-function windowOcclusion(x,y,nx,ny){
-  for(const e of ents){
-    if(!e.alive || e.kind!=='human' || e.sit)continue;
-    const dx=e.x-x,dy=e.y-y,behind=-(dx*nx+dy*ny),across=dx*ny-dy*nx;
-    if(behind>0 && behind<47 && Math.abs(across)<15)return {offset:across,w:8+behind*.11};
-  }
-  return null;
-}
-function glowingPane(g,u,x,y,nx,ny){
-  g.fillStyle='#b69968';g.fillRect(u-11,24,22,25);
-  g.fillStyle='#9d7652';g.fillRect(u-11,44,22,5);
-  const shadow=windowOcclusion(x,y,nx,ny);
-  if(shadow){
-    g.save();g.beginPath();g.rect(u-11,24,22,25);g.clip();g.fillStyle='#523e2e';
-    g.beginPath();g.ellipse(u+shadow.offset,40,shadow.w/2,13,0,0,Math.PI*2);g.fill();g.restore();
-  }
-  g.fillStyle='#6d573d';g.fillRect(u-1,23,2,28);g.fillRect(u-11,34,22,1.6);
-}
-function paneSpill(inView){
-  if(!inhabited || darkness()<.14)return [];
-  const lights=[];
-  for(const h of HOUSES){
-    if(h.a<.5 || !occupiedWindow(h) || !inView((h.x+h.w/2)*T,(h.y+h.h/2)*T,Math.max(h.w,h.h)*T/2+80))continue;
-    for(const s of h.litPanes || []){
-      if(inView(s.x,s.y,80))lights.push(s);
-    }
-  }
-  return lights;
-}
-
 function idleWeight(e){
   if(!inhabited || e===P || (!e.guard && !e.seat && !e.resident) || e.tgt || e.crouch)return 0;
   const phase=(G7.vt+(e.seed||0)%19)%17;
@@ -8957,14 +8891,6 @@ function restingPack(e){
 }
 function drawRestingPack(e){
   return;
-}
-
-function facadePane(h,side,u,corner){
-  const panes=h.paneSources ||= [];
-  if(panes[side])return panes[side];
-  const [nx,ny]=[[0,-1],[1,0],[0,1],[-1,0]][side];
-  const wallX=corner[0]+(side%2?0:u),wallY=corner[1]+(side%2?u:0);
-  return panes[side]={wallX,wallY,nx,ny,x:wallX+nx*3,y:wallY+ny*3,angle:Math.atan2(ny,nx),r:70};
 }
 
 /* ===================== звук ===================== */
@@ -16323,14 +16249,6 @@ function weatheredFlue(g,x,y,k,w,d,rise){
   g.beginPath();g.ellipse(tx,ty,a+.75,b+.45,0,3.5,5.5);g.strokeStyle='#d8dad0';g.lineWidth=1.1;g.stroke();g.restore();
 }
 
-// The same source lights the exterior glass and the open threshold.
-function winterHouseLight(h){
-  if(h.flat)return !h.flat.abandoned;
-  if(h.cabin?.hamlet)return stoveBurning(h.cabin.heater);
-  if(h.pumpingStation)return stoveBurning(stoveIn(pumpRoom));
-  if(h.baseRoom)return true;
-  return h===stationHouse || h.baseRoom?.kind==='barracks' || h===fishingHouse || shoreHomes.some(home=>home.room===h.cabin);
-}
 function winterVacant(h){
   return !!(h.flat?.abandoned || h.cabin?.abandoned || h.loadingBay || h.pumpingStation ||
     h.baseRoom && !baseRooms.includes(h.baseRoom));
@@ -16362,20 +16280,22 @@ function weatherWindow(g,house,side,u,y,w,h,floor,index){
     for(const sign of [-1,1])shoreEllipse(g,sign*w*.43,0,.7,.7,'#403b33');
     g.restore();
   }
-  if(vacant || floor>3 || (index+side+floor)%3!==0)return;
-  const panes=(house.winterLights||=[]);(panes[side]||=[]).push({x:left+1,y:top+1,w:gw-2,h:gh-2});
+  // Горит ли окно, решает свет в комнате за ним (room-light.js).
+  if(vacant)return;
+  const panes=(house.winterLights||=[]);(panes[side]||=[]).push({x:left+1,y:top+1,w:gw-2,h:gh-2,u,floor});
 }
 // Record the actual projected panes that were drawn this frame so lamplight can
 // lift the night filter on the glass without brightening the whole wall.
 const winterGlassMasks=[];
 function paintWindowLamps(g,h,side,tex,lift,along,across){
   const panes=h.winterLights?.[side],power=clamp(darkness()*1.75,0,1);
-  if(!panes || !power || !winterHouseLight(h))return;
-  const mask=new Path2D(),opacity=g.globalAlpha*power;
+  if(!panes || !power)return;
   for(const p of panes){
-    const height=1-p.y/tex.height,scale=1+lift*height;
+    const level=windowLight(h,side,p.u,p.floor);
+    if(level<.02)continue;
+    const height=1-p.y/tex.height,scale=1+lift*height,mask=new Path2D(),opacity=g.globalAlpha*power*level;
     g.save();g.transform(scale,0,-(along+p.x*lift)/tex.height,-across/tex.height,
-      p.x*scale+along*height,across*height);g.globalAlpha*=power;
+      p.x*scale+along*height,across*height);g.globalAlpha*=power*level;
     const light=g.createLinearGradient(0,0,p.w,p.h);
     light.addColorStop(0,'#e2cb9d');light.addColorStop(.52,'#caab77');light.addColorStop(1,'#886748');
     g.fillStyle=light;
@@ -16386,8 +16306,8 @@ function paintWindowLamps(g,h,side,tex,lift,along,across){
     }
     g.fill(glass);mask.addPath(glass,g.getTransform());
     g.restore();
+    winterGlassMasks.push({mask,opacity});
   }
-  winterGlassMasks.push({mask,opacity});
 }
 // Свет из открытой двери: освещённая комната светит сквозь проём. Источник
 // не точка, а светлая глубина комнаты, поэтому у порога край чёткий, а дальше
@@ -16463,7 +16383,7 @@ function porchLight(g,p,width,center,strength,tint){
 // проёме виден освещённый вход: светлый пол у порога, к притолоке и к
 // откосам темнее.
 function litDoorway(p){
-  return perspective && p.house && p.kind!=='gap' && p.open>.02 && winterHouseLight(p.house) &&
+  return perspective && p.house && p.kind!=='gap' && p.open>.02 &&
     (cam.x-p.x)*p.nx+(cam.y+residenceTilt-p.y)*p.ny>0;
 }
 const doorwayGlows=[];
@@ -16482,14 +16402,14 @@ function doorwayGlow(mask){
   g.putImageData(im,0,0);return doorwayGlows[+mask]=c;
 }
 function paintLitDoorway(g,p,mask){
-  const dusk=darkness();
-  if(!dusk || !litDoorway(p))return;
+  const dusk=darkness(),seen=dusk && litDoorway(p)?doorRoomLight(p).seen:0;
+  if(seen<.02)return;
   const height=winterDoorHeight(p),half=p.width/2;
   const ax=p.x-p.ny*half,ay=p.y+p.nx*half,bx=p.x+p.ny*half,by=p.y-p.nx*half;
   const [adx,ady]=doorTopOffset(p,ax,ay,height),[bdx,bdy]=doorTopOffset(p,bx,by,height);
   const open=clamp(p.open*2,0,1);
   g.save();g.beginPath();g.moveTo(ax,ay);g.lineTo(bx,by);g.lineTo(bx+bdx,by+bdy);g.lineTo(ax+adx,ay+ady);g.closePath();g.clip();
-  g.globalAlpha*=mask?Math.min(.94,1.3*dusk)*open:clamp(dusk*1.5,0,1)*open;
+  g.globalAlpha*=(mask?Math.min(.94,1.3*dusk):clamp(dusk*1.5,0,1))*open*seen;
   // The texture's bottom row sits on the threshold, its top under the lintel.
   const art=doorwayGlow(mask),tx=(adx+bdx)/2,ty=(ady+bdy)/2;
   g.transform((bx-ax)/art.width,(by-ay)/art.width,-tx/art.height,-ty/art.height,ax+tx,ay+ty);
@@ -16519,12 +16439,12 @@ function liftWinterLights(g,inView){
   for(const {mask,opacity} of winterGlassMasks){g.globalAlpha=opacity*.94;g.fill(mask);}
   g.restore();
   for(const p of winterPassages){
-    if(!p.house || !inView(p.x,p.y,95) || !winterHouseLight(p.house))continue;
+    if(!p.house || !inView(p.x,p.y,95))continue;
     paintLitDoorway(g,p,true);
-    const width=winterDoorAperture(p);
-    if(width<.2)continue;
+    const width=winterDoorAperture(p),near=width<.2?0:doorRoomLight(p).near;
+    if(near<.02)continue;
     const center=p.kind==='swing' && p.width<=48?(p.width-width)/2:0;
-    porchLight(g,p,width,center,Math.min(.94,1.3*dusk),false);
+    porchLight(g,p,width,center,Math.min(.94,1.3*dusk)*near,false);
   }
 }
 // In threshold coordinates +y points outside, +x runs along the wall.
@@ -16574,9 +16494,10 @@ function paintWinterThresholds(g,vx,vy,vw,vh){
     const width=winterDoorAperture(p);
     if(width>.2){
       const center=p.kind==='swing' && p.width<=48?half-width/2:0;
-      const dusk=darkness();
-      if(dusk && winterHouseLight(p.house)){
-        g.save();g.setTransform(world);porchLight(g,p,width,center,Math.min(.94,1.3*dusk),true);g.restore();
+      // Свет на снегу у порога такой, какой внутри у самого проёма.
+      const dusk=darkness(),near=dusk?doorRoomLight(p).near:0;
+      if(near>.02){
+        g.save();g.setTransform(world);porchLight(g,p,width,center,Math.min(.94,1.3*dusk)*near,true);g.restore();
       }
       const gust=p.kind==='gap'?((snow || power) ? .75 : 0):clamp(1-(environmentTime-(p.gustAt??-10))/2.1,0,1);
       if(gust && inward>-.6){
@@ -19589,6 +19510,162 @@ function shadedLamp(g,owner,tint,light,rx,ry,strength,color,clip,alpha=1){
   },alpha);
 }
 
+// Свет внутри помещений: печи, очаги и лампы. По нему светятся окна, проём
+// открытой двери и пятно света на снегу у порога. Сами пятна света в комнате
+// рисует drawRoomLights, здесь те же источники с теми же радиусами и силой.
+// Окно светится, если из-за него видна освещённая часть комнаты; тёмная
+// комната даёт тёмное окно и тёмный проём.
+function roomLamps(r){
+  const lamps=[];
+  if(!r)return lamps;
+  const inside=(x,y)=>x>=r.x*T && x<(r.x+r.w)*T && y>=r.y*T && y<(r.y+r.h)*T;
+  const near=(x,y)=>lamps.some(l=>dst(l.x,l.y,x,y)<T);
+  const home=shoreHomes.find(home=>home.room===r);
+  if(home){
+    lamps.push({x:home.hearth.x,y:home.hearth.y,rx:79,ry:63,s:.84});
+    const o=home.lamp;
+    if(o)lamps.push({x:o.x+o.w/2,y:o.y+o.h/2,rx:39,ry:32,s:.50});
+  }
+  for(const h of district.heaters)if(inside(h.x,h.y) && !near(h.x,h.y))lamps.push({x:h.x,y:h.y,rx:98,ry:85,s:.83});
+  // Порядок источников не меняется, погасшая печь остаётся в списке с нулевой силой.
+  for(const stove of r===barracks?barrackHeaters:[stoveIn(r)])
+    if(stove && !near(stove.at.x,stove.at.y))lamps.push({x:stove.at.x,y:stove.at.y,rx:69,ry:60,s:stoveBurning(stove)?.82:0});
+  if(r===stationRoom && stationGenerator)for(const l of stationLamps)lamps.push({x:l.x,y:l.y+9,rx:104,ry:85,s:.83});
+  if(r.block && !r.abandoned){
+    const [x,y]=landingLamp(r);
+    lamps.push({x,y,rx:224,ry:157,s:.73*landingNight(),hall:(u,v)=>u>=16.2 && u<=21.2 && v>=.9 && v<=10.1 || u>=11.9 && v>=4.5 && v<=6.75});
+  }
+  const counter=district.clerkCounter;
+  if(counter && r===livingFloor(1)){
+    const [x,y]=counterLampPoint(counter);
+    lamps.push({x,y,rx:34,ry:25,s:.64});
+  }
+  return lamps;
+}
+// Затухание как у softLamp: полная сила в центре, половина на середине радиуса.
+// spread > 1 — точка «видит» освещённое место издали (стекло, проём).
+function lampFalloff(l,x,y,spread){
+  const d=Math.hypot((x-l.x)/(l.rx*spread),(y-l.y)/(l.ry*spread));
+  return d>=1?0:d<.5?1-1.04*d:.96*(1-d);
+}
+// Стены и глухие перегородки между точкой и источником закрывают его.
+// Мебель свет комнаты не гасит: из окна видны и освещённые места за столом.
+function lampSeen(l,x,y){
+  const n=Math.ceil(dst(x,y,l.x,l.y)/6);
+  for(let i=1;i<n;i++){
+    const px=x+(l.x-x)*i/n,py=y+(l.y-y)*i/n,ti=Math.floor(px/T),tj=Math.floor(py/T);
+    if(!inb(ti,tj) || OPAQ[map[tj*MW+ti]])return false;
+    for(const o of walkSolids.get(tj*MW+ti)||[])
+      if(o.k==='partition' && o.opaque && px>=o.x && px<o.x+o.w && py>=o.y && py<o.y+o.h)return false;
+  }
+  return true;
+}
+const roomLightGeometry=new Map();
+// Освещённость точки комнаты r: 0 — темно, 1 — как под самой лампой.
+function roomLightAt(r,x,y,spread=1){
+  if(!r)return 0;
+  const lamps=roomLamps(r);
+  if(!lamps.length)return 0;
+  const key=r.x+','+r.y+':'+Math.round(x)+','+Math.round(y)+':'+spread;
+  let geo=roomLightGeometry.get(key);
+  if(!geo || geo.rev!==navRevision || geo.k.length!==lamps.length){
+    geo={rev:navRevision,k:lamps.map(l=>{
+      if(l.hall && !l.hall(x/T-r.x,y/T-r.y))return 0;
+      const f=lampFalloff(l,x,y,spread);
+      return f && lampSeen(l,x,y)?f:0;
+    })};
+    roomLightGeometry.set(key,geo);
+  }
+  let dark=1;
+  for(let i=0;i<lamps.length;i++)dark*=1-lamps[i].s*geo.k[i];
+  return 1-dark;
+}
+// Точка комнаты за окном: на этаже floor, в 1¼ клетки от наружной грани стены.
+// u — положение окна вдоль грани от угла дома.
+const wallNormals=[[0,-1],[1,0],[0,1],[-1,0]];
+function paneRoomPoint(h,side,u,floor=1){
+  const inset=1.25*T,w=h.w*T,d=h.h*T;
+  const lx=side===1?w-inset:side===3?inset:u,ly=side===0?inset:side===2?d-inset:u;
+  let room=winterFloor(h.x*T+lx,h.y*T+ly);
+  if(floor>1)room=h.flat && district.levels.find(r=>r.block===h.flat.block && r.n===floor);
+  if(!room)return null;
+  const ox=floor>1?room.x*T:h.x*T,oy=floor>1?room.y*T:h.y*T;
+  return {room,x:ox+lx,y:oy+ly};
+}
+// Яркость стекла окна: доля освещённой комнаты, видная сквозь него.
+function windowLight(h,side,u,floor=1){
+  if(winterVacant(h))return 0;
+  const p=paneRoomPoint(h,side,u,floor);
+  return p?clamp(roomLightAt(p.room,p.x,p.y,2.6)*2.1,0,1):0;
+}
+// Свет у двери изнутри: proximity — сколько света доходит до самого проёма
+// (пятно на снегу), seen — сколько освещённой комнаты видно сквозь проём.
+function doorRoomLight(p){
+  const x=p.x-p.nx*20,y=p.y-p.ny*20,room=winterFloor(x,y);
+  if(!room || winterVacant(p.house))return {near:0,seen:0};
+  return {near:clamp(roomLightAt(room,x,y,1.5)*1.7,0,1),seen:clamp(roomLightAt(room,x,y,2.6)*2.1,0,1)};
+}
+// Свет из окна на снегу. Светит освещённая глубина комнаты сквозь стекло:
+// подоконник заслоняет снег у самой стены, поэтому пятно начинается в шаге
+// от неё. С верхних этажей свет ложится дальше, шире и слабее.
+const windowSpillSprites=new Map();
+function windowSpillSprite(width,floor){
+  const key=Math.round(width)+':'+floor;
+  let c=windowSpillSprites.get(key);
+  if(c)return c;
+  // Высоты в пикселях мира: пол этажа, подоконник, верх окна, потолок.
+  const F=(floor-1)*50,sill=F+16,top=F+40,ceil=F+52,D=44,R=96+(floor-1)*64;
+  const half=width/2,glow=Math.max(30,width*1.6)/2,w=R*2,h=R,mid=(sill+top)/2;
+  c=winterCanvas(w,h);
+  const g=c.getContext('2d'),im=g.createImageData(w,h),d=im.data,power=new Float32Array(w*h);
+  let peak=0;
+  for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+    const x=i+.5-R,y=j+.5,k=(y+D)/y;
+    // Луч от снега через стекло упирается в стену комнаты на глубине D:
+    // освещена её часть от пола до потолка.
+    const v=clamp((Math.min(top,ceil/k)-Math.max(sill,F/k))/(top-sill),0,1);
+    const lo=x+(-half-x)*k,hi=x+(half-x)*k;
+    const u=clamp((Math.min(hi,glow)-Math.max(lo,-glow))/(2*glow),0,1);
+    const t=clamp(Math.hypot(x,y,mid)/(R+mid),0,1),p=v*u*Math.pow(1-t,2);
+    power[j*w+i]=p;peak=Math.max(peak,p);
+  }
+  for(let n=0;n<w*h;n++){d[n*4]=255;d[n*4+1]=211;d[n*4+2]=148;d[n*4+3]=Math.round(255*power[n]/(peak||1));}
+  g.putImageData(im,0,0);windowSpillSprites.set(key,c);return c;
+}
+function windowSpill(g,s,tint){
+  const level=s.level*(s.floor>1?.5/s.floor:1);
+  if(level<.02)return;
+  g.save();g.globalAlpha*=(tint?.15:.4)*level;
+  g.transform(s.ny,-s.nx,s.nx,s.ny,s.x,s.y);
+  const c=windowSpillSprite(s.w,s.floor);
+  g.drawImage(c,-c.width/2,0);
+  g.restore();
+}
+// Окна всех домов рядом с кадром, у которых за стеклом светло. Свет на снег
+// падает и с невидимых сейчас сторон дома.
+function windowSpills(inView){
+  const dusk=darkness();
+  if(dusk<.14)return [];
+  const fade=clamp((dusk-.14)/.2,0,1),out=[];
+  for(const h of HOUSES){
+    const w=h.w*T,d=h.h*T;
+    if(h.ruin || !inView(h.x*T+w/2,h.y*T+d/2,Math.max(w,d)/2+90))continue;
+    for(let side=0;side<4;side++){
+      const panes=h.residenceWalls?h.winterLights?.[side]:h.facadePanes?.[side];
+      if(!panes)continue;
+      const [nx,ny]=wallNormals[side];
+      for(const pane of panes){
+        const u=h.residenceWalls?pane.u:pane,floor=h.residenceWalls?pane.floor:1;
+        const x=h.x*T+(side===1?w:side%2?0:u),y=h.y*T+(side===2?d:side%2?u:0);
+        if(!inView(x,y,80))continue;
+        const level=windowLight(h,side,u,floor)*fade;
+        if(level>.02)out.push({x,y,nx,ny,w:h.residenceWalls?pane.w:26,floor,level});
+      }
+    }
+  }
+  return out;
+}
+
 // Dimensions are in the same world pixels as the floor plan. The wall along a
 // stair landing gets smaller panes; the apartment windows follow the room bays.
 const residenceFloorHeight=84;
@@ -21260,13 +21337,6 @@ function lightShoreHomes(g,inView,tint){
       const [lx,ly]=raisedOffset(o.x+o.w/2,o.y+o.h/2,fittingHeight[o.fitting],false);
       const x=o.x+o.w/2+dx*Math.cos(o.angle)+Math.sin(o.angle)+lx,y=o.y+o.h/2+dx*Math.sin(o.angle)-Math.cos(o.angle)+ly;
       shadedLamp(g,o,tint,{x,y,r:39,z:(fittingHeight[o.fitting]||28)+14,size:1.5},39,32,tint?.17:.50,tint?'245,189,112':'0,0,0',room);
-    }else if(!indoors && darkness()>.16 && ents.some(e=>e!==P && e.alive && winterFloor(e.x,e.y)===r)){
-      const facade=r===fishingRoom?fishingHouse:district.exteriors.find(h=>h.cabin===r);
-      const panes=facade?.facadePanes?.[home.wall];
-      if(!panes?.length)continue;
-      const wanted=home.window[0]*T,u=panes.reduce((a,b)=>Math.abs(a-wanted)<Math.abs(b-wanted)?a:b);
-      const y=(r.y+(home.wall===2?r.h:0))*T;
-      softLamp(g,r.x*T+u,y+(home.wall===2?3:-3),29,13,tint?.18:.45,tint?'255,183,109':'0,0,0');
     }
   }
 }
