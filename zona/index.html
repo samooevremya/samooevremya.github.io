@@ -2598,7 +2598,17 @@ const PACK_CELLS = 48, PACK_KG = 1.2, KNIFE_KG = .3;
 const carryLimit = () => 35;
 const isGun = id => !!ITEMS[id]?.weapon;
 // Earlier winter saves already included the knife as permanent equipment.
+// Убранный нож лежит в рюкзаке как вещь, а флаг снят: перебор оружия его пропускает.
 function hasKnife(){return S.flags?.hasKnife!==false;}
+function stowKnife(){
+  if(!hasKnife())return;
+  if(S.weapon==='knife')setWeapon('hands');
+  S.flags.hasKnife=false;give('knife',1);
+}
+function mountKnife(){
+  if(!has('knife'))return;
+  take('knife',1);S.flags.hasKnife=true;
+}
 function defaultWeapon(){return hasKnife()?'knife':'hands';}
 function footprint(id) {
   if (kitSlot(id) === 'sidearm') return [2,1];
@@ -2619,7 +2629,7 @@ function restoreKit() {
       if (slot && has(id) && !S.flags.kit[slot]) S.flags.kit[slot] = id;
     }
   }
-  if (S.weapon !== 'hands' && !(S.weapon==='knife' && hasKnife()) && !has(S.weapon)) S.weapon=defaultWeapon();
+  if (S.weapon !== 'hands' && (S.weapon==='knife' ? !hasKnife() : !has(S.weapon))) S.weapon=defaultWeapon();
   const active = kitSlot(S.weapon);
   if (active) S.flags.kit[active] = S.weapon;
   for (const [slot,id] of Object.entries(S.flags.kit)) {
@@ -6063,9 +6073,9 @@ function drawInv2() {
   const dv = el('div', 'inv-detail');
   const id = panel.sel, copy=Math.min(panel.copy || 0,Math.max(0,cnt(id)-1));
   if (panel.packReceipt && !has(id)) dv.hidden=true;
-  else if (!id || (id !== 'knife' && !has(id))) dv.appendChild(el('p', 'note', 'Выбери вещь в рюкзаке и нажми «В слот». В игре касание панели оружия перебирает снаряжение.'));
+  else if (!id || !(id === 'knife' ? hasKnife() || has(id) : has(id))) dv.appendChild(el('p', 'note', 'Выбери вещь в рюкзаке и нажми «В слот». В игре касание панели оружия перебирает снаряжение.'));
   else {
-    const it = id === 'knife' ? { n: 'Нож', w: 0.3 } : ITEMS[id];
+    const it = ITEMS[id], beltKnife = id === 'knife' && hasKnife();
     dv.appendChild(el('div', 'nm', it.n + (isGun(id) && cnt(id)>1?' · '+(copy+1)+' из '+cnt(id):'')));
     const rows = el('div', 'cmp');
     const line = (k, v, d) => { const r = el('div', 'cr'); r.appendChild(el('span', 'ck', k)); r.appendChild(el('span', 'cv', v)); if (d) r.appendChild(el('span', 'cd ' + (d > 0 ? 'up' : 'dn'), (d > 0 ? '+' : '') + d)); rows.appendChild(r); };
@@ -6105,11 +6115,18 @@ function drawInv2() {
     if (description) dv.appendChild(el('div', 'ds lite', description));
     const row = el('div', 'btnrow');
     const slotKey=kitSlot(id), mounted=slotKey && kitItem(slotKey)===id && !copy;
+    if (id === 'knife' && !beltKnife) row.appendChild(btn('go','В слот',()=>{ mountKnife(); panel.copy=0; refresh(); }));
+    if (beltKnife) row.appendChild(btn('wide','В рюкзак',()=>{
+      if (packCells({...S.inv,knife:cnt('knife')+1})>PACK_CELLS) panel.hint='Освободи место в рюкзаке.';
+      else { stowKnife(); panel.copy=0; }
+      refresh();
+    }));
     if (slotKey && !mounted) row.appendChild(btn('go','В слот',()=>{
       mountGear(id,copy,false); panel.copy=0; refresh();
     }));
     if (WP[id] && (S.weapon !== id || copy)) row.appendChild(btn('go','Взять в руки',()=>{
-      if (slotKey) mountGear(id,copy,true); else setWeapon(id);
+      if (slotKey) mountGear(id,copy,true);
+      else { if (id === 'knife') mountKnife(); setWeapon(id); }
       panel.copy=0; refresh();
     }));
     if (mounted) row.appendChild(btn('wide','В рюкзак',()=>{
@@ -6199,6 +6216,7 @@ function sellWhy(id, e, o) {
   if (id === S.armor) return 'надето';
   if (beltCount(id)) return 'пояс';
   if (e && winterWorkwear[id] && !coatSaleLimit(id)) return 'единств.';
+  if (e && id === 'knife') return 'не берёт';
   if (e && it.armor && !winterWorkwear[id]) return 'не берёт';
   return null;
 }
@@ -6210,6 +6228,7 @@ function sellable(id, e) {
   if(e?.sid==='baseMedic'&&!['medkit','bandage'].includes(id))return 0;
   const it = ITEMS[id]; if (!it || it.quest || !(S.inv[id] > 0)) return 0;
   if (e && winterWorkwear[id]) return coatSaleLimit(id);
+  if (id === 'knife') return 0;
   if (e && it.armor) return 0;
   return Math.max(0,cnt(id)-wornCount(id));
 }
@@ -9930,10 +9949,10 @@ const winterTuning = {
   sprint:12, recovery:13, walkRecovery:6,
   loot:{
     metal:[['a9',53],['bandage',18],['medkit',5],['wire',9],[null,15]],
-    pack:[['cans',18],['sausage',16],['bandage',15],['matches',12],['wood',8],['tea',6],['medkit',3],['buckle',2],[null,20]],
-    crate:[['sausage',20],['bandage',17],['cans',13],['wood',18],['wire',17],['matches',5],[null,10]]
+    pack:[['cans',16],['sausage',15],['bandage',15],['matches',12],['wood',8],['tea',6],['medkit',3],['buckle',2],['lining',3],[null,20]],
+    crate:[['sausage',19],['bandage',17],['cans',13],['wood',17],['wire',17],['matches',5],['lining',2],[null,10]]
   },
-  rolls:2, shelfRolls:1, pistolRounds:[3,6], pocketCash:[12,48]
+  rolls:2, shelfRolls:1, shelfLining:.04, pistolRounds:[3,6], pocketCash:[12,48]
 };
 
 function rollFinds(source, shelfChoices){
@@ -9942,7 +9961,11 @@ function rollFinds(source, shelfChoices){
   const loot={};
   for(let n=ri(1,shelf?winterTuning.shelfRolls:winterTuning.rolls); n>0; n--){
     let id;
-    if(shelf)id=shelfChoices[ri(0,shelfChoices.length-1)];
+    if(shelf){
+      // Тот же один бросок: изредка вместо обычной вещи на полке лежит меховая подкладка.
+      const u=Math.random(),rare=winterTuning.shelfLining;
+      id=u<rare?'lining':shelfChoices[Math.min(shelfChoices.length-1,Math.floor((u-rare)/(1-rare)*shelfChoices.length))];
+    }
     else {
       let pick=Math.random()*100;
       for(const [item,weight] of table){
@@ -9982,6 +10005,7 @@ const winterSupplies={
   wood:['Стопка сухих дров',35,2.4,'Один костёр на минуту. Можно нести две стопки.'],
   matches:['Спички',4,.01,'Одна спичка на попытку. В новом коробке пять.'],
   lining:['Сухая меховая подкладка',85,.3,'Мех для утепления одежды.'],
+  knife:['Нож',0,.3,'Носится на поясе, можно убрать в рюкзак.'],
   wolfHide:['Волчья шкура',170,1.4,'Трофей. Можно продать.'],
   deerHide:['Оленья шкура',155,1.6,'Трофей. Можно продать.'],
   antler:['Рог оленя',115,.7,'Трофей. Можно продать.']
@@ -15640,7 +15664,6 @@ function restoreFinds(){
     const choices=home?['cans','sausage','tea','coffee']:['bandage','cans','wood','matches','wire'];
     const key='shelf-'+r.x+'-'+r.y;site(key,shelf.x+shelf.w*.5,shelf.y+shelf.h*.85,'loose',choices);
     findShelves.set(records[key],shelf);stockedShelves.add(shelf);
-    if(r===commandRoom||r===westStore){const f=records[key];if(!f.liningsPlaced){f.loot.lining=2;f.liningsPlaced=true;}}
   }
   for(const f of Object.values(records))removeWinterWeaponLoot(f.loot);
 }
