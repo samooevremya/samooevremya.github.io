@@ -17671,21 +17671,53 @@ function forestDepth(x,y,backdrop=false){
   const ridge=Math.exp(-shoulder*shoulder*3.4);
   return cover*(.76+.12*wind+.095*ridge+.025*crust);
 }
+// Солнце светит из левого верхнего угла, как и в тенях деревьев (дальняя сторона гребня в тени).
+const sunX=-.55,sunY=-.83;
+// Заструги: длинные узкие гребни вдоль ветра, сгруппированные пятнами.
+function sastrugiHeight(x,y){
+  const along=x*.94-y*.34,across=x*.34+y*.94;
+  const a=1-Math.abs(2*vnoise(along*.17,across+9*vnoise(along,across,61),21)-1),b=1-Math.abs(2*vnoise(along*.26+31,across,8)-1);
+  return a*a*a*a+.28*b*b*b;
+}
+// Рельеф глубокого снега. Крупные склоны наносов — мягкая слабая светотень,
+// поверх неё мелкие заструги с резким светлым гребнем и узкой тенью.
+// Глубина снега для ходьбы (forestDepth) не меняется: это только картинка.
 function forestRelief(g,l,t){
   const step=10,n=Math.ceil(atlasChunk/step)+3,c=winterCanvas(n,n),b=c.getContext('2d');
-  const img=b.createImageData(n,n),z=new Float32Array((n+2)*(n+2));
+  const img=b.createImageData(n,n),z=new Float32Array((n+2)*(n+2)),patch=new Float32Array((n+2)*(n+2));
   // Anchor samples to world space and draw a one-sample apron across chunk seams.
   const ox=Math.floor(l/step)*step-step,oy=Math.floor(t/step)*step-step;
-  for(let j=-1;j<=n;j++)for(let i=-1;i<=n;i++)
-    z[(j+1)*(n+2)+i+1]=forestDepth(ox+i*step,oy+j*step,true);
+  for(let j=-1;j<=n;j++)for(let i=-1;i<=n;i++){
+    const k=(j+1)*(n+2)+i+1,x=ox+i*step,y=oy+j*step;
+    z[k]=forestDepth(x,y,true);
+    patch[k]=z[k]>.4?clamp((z[k]-.45)*4,0,1)*clamp((vnoise(x+113,y-71,96)-.32)*2.5,0,1)*(.75+.25*vnoise(x-40,y+17,31)):0;
+  }
   for(let j=0;j<n;j++)for(let i=0;i<n;i++){
     const k=(j+1)*(n+2)+i+1;
     const grade=(z[k+1]-z[k-1])*.38+(z[k+n+2]-z[k-n-2])*.9;
-    const shade=clamp(grade*(z[k]>.72?5.3:3.5),-.40,.42),p=(j*n+i)*4;
-    img.data[p]=shade>0?250:75;img.data[p+1]=shade>0?248:93;img.data[p+2]=shade>0?240:111;
+    const shade=clamp(grade*(z[k]>.72?2.6:1.9),-.16,.2),p=(j*n+i)*4;
+    img.data[p]=shade>0?250:122;img.data[p+1]=shade>0?248:139;img.data[p+2]=shade>0?240:156;
     img.data[p+3]=Math.abs(shade)*255;
   }
   b.putImageData(img,0,0);g.drawImage(c,ox-step/2,oy-step/2,n*step,n*step);
+  // Заструги на сетке 3 px, выровненной по миру, чтобы гребни не рвались на стыках кусков.
+  const fine=3,m=Math.ceil((atlasChunk+step)/fine)+2,fx=Math.floor(l/fine)*fine-fine,fy=Math.floor(t/fine)*fine-fine;
+  const h=new Float32Array((m+2)*(m+2)),w=new Float32Array((m+2)*(m+2));
+  for(let j=-1;j<=m;j++)for(let i=-1;i<=m;i++){
+    const x=fx+i*fine,y=fy+j*fine,u=(x-ox)/step+1,v=(y-oy)/step+1;
+    const iu=clamp(Math.floor(u),0,n),iv=clamp(Math.floor(v),0,n),du=clamp(u-iu,0,1),dv=clamp(v-iv,0,1),q=iv*(n+2)+iu;
+    const weight=patch[q]*(1-du)*(1-dv)+patch[q+1]*du*(1-dv)+patch[q+n+2]*(1-du)*dv+patch[q+n+3]*du*dv;
+    const k=(j+1)*(m+2)+i+1;w[k]=weight;
+    if(weight>.01)h[k]=sastrugiHeight(x,y)*weight;
+  }
+  const crest=winterCanvas(m,m),cg=crest.getContext('2d'),px=cg.createImageData(m,m);
+  for(let j=0;j<m;j++)for(let i=0;i<m;i++){
+    const k=(j+1)*(m+2)+i+1;if(w[k]<=.01)continue;
+    const lit=-((h[k+1]-h[k-1])*sunX+(h[k+m+2]-h[k-m-2])*sunY)*2.6,p=(j*m+i)*4;
+    if(lit>0){px.data[p]=255;px.data[p+1]=254;px.data[p+2]=250;px.data[p+3]=Math.min(.4,lit)*255;}
+    else{px.data[p]=104;px.data[p+1]=124;px.data[p+2]=146;px.data[p+3]=Math.min(.24,-lit*.7)*255;}
+  }
+  cg.putImageData(px,0,0);g.drawImage(crest,fx-fine/2,fy-fine/2,m*fine,m*fine);
 }
 function snowAtBoots(actor){
   let sample=bootDepthCache.get(actor);
@@ -17955,6 +17987,41 @@ function interiorDrift(g,x,y,rx,ry,angle,variant){
   const crust=district.images.driftCrust;
   g.globalAlpha*=.87;
   g.drawImage(crust,-rx,-ry,rx*(1.72+rand()*.42),ry*(1.42+rand()*.5));
+  g.restore();
+}
+// Блёстки наста на солнце. Каждая искра закреплена в мире и вспыхивает при
+// определённом угле взгляда, поэтому на ходу одни гаснут, другие загораются.
+// Только днём, без снегопада и метели, только на нетронутом глубоком снегу.
+const glintCell=22,glintDepths=new Map();
+function glintDepth(x,y){
+  const key=Math.floor(x/4)+','+Math.floor(y/4);
+  let depth=glintDepths.get(key);
+  if(depth===undefined){
+    depth=forestDepth(x,y);glintDepths.set(key,depth);
+    if(glintDepths.size>4000)glintDepths.delete(glintDepths.keys().next().value);
+  }
+  return depth;
+}
+function snowSunlight(){
+  const stage=S.flags.blizzard?.stage;
+  if(stage && stage!=='calm' || snowfallAt(S.min))return 0;
+  return clamp(1-darkness()/.5,0,1);
+}
+function drawSnowGlints(g,vx,vy,vw,vh){
+  const sun=snowSunlight();if(!sun)return;
+  const time=performance.now()/1000,view=(cam.x*.031+cam.y*.047);
+  g.save();g.globalCompositeOperation='lighter';g.fillStyle='#fff3d6';
+  for(let j=Math.floor(vy/glintCell);j<=Math.floor((vy+vh)/glintCell);j++)
+    for(let i=Math.floor(vx/glintCell);i<=Math.floor((vx+vw)/glintCell);i++){
+      const seed=hash2(i*7+3,j*13+5);if(seed>.4)continue;
+      const x=(i+hash2(i,j+91))*glintCell,y=(j+hash2(i+57,j))*glintCell;
+      const flash=Math.sin(seed*91+view*(1+seed)+time*(.35+seed));
+      if(flash<.8)continue;
+      if(glintDepth(x,y)<.62)continue;
+      const a=sun*(flash-.8)/.2,r=.9+seed*1.5;
+      g.globalAlpha=.75*a;g.beginPath();g.arc(x,y,r*.6,0,6.28);g.fill();
+      g.globalAlpha=.32*a;g.fillRect(x-r*1.7,y-.25,r*3.4,.5);g.fillRect(x-.25,y-r*1.7,.5,r*3.4);
+    }
   g.restore();
 }
 
@@ -28723,6 +28790,7 @@ function winterGround(vx,vy,vw,vh){
     drawAtlasGround(ctx,vx,vy,vw,vh);
     drawFreshGround(ctx,vx,vy,vw,vh);
     drawFireThaws(ctx,vx,vy,vw,vh);
+    drawSnowGlints(ctx,vx,vy,vw,vh);
   }
   district.levels.forEach((r,i)=>{
     if(r.n===1 && (!upper || (upper.n===1 && r.kind)) || r===upper){
