@@ -3322,10 +3322,7 @@ function npcBarrier(from,dx,dy,limit,target,vision=false){
     if(tileBlocks(i,j))return near;
     const cell=j*MW+i,far=Math.min(nextX,nextY,limit);
     let hit=Infinity;
-    if(from!==P && vision==='light' && map[cell]===TR){
-      const u=(i+.5)*T-x,v=(j+.5)*T-y,along=u*dx+v*dy,lateral=u*dy-v*dx;
-      if(Math.abs(lateral)<4.2 && along>=near && along<=far)hit=along-Math.sqrt(4.2**2-lateral**2);
-    }
+    // Свет не режется о ствол лучом: тень дерева рисуется мягкой (light-shadows.js).
     const leaves=winterLeafCells.get(cell);
     if(leaves)hit=Math.min(hit,winterLeafRay(leaves,x,y,dx,dy,near,far));
     const solids=walkSolids.get(cell),props=propCells.get(cell);
@@ -5291,7 +5288,8 @@ function render() {
     }
     if(perspective)for(const p of h.passages||[]){
       if(p.kind==='gap' || (cam.x-p.x)*p.nx+(cam.y+residenceTilt-p.y)*p.ny<=0)continue;
-      ctx.globalAlpha=h.a;paintOpenLeaf(ctx,{passage:p});
+      ctx.globalAlpha=h.a;paintLitDoorway(ctx,p,false);paintOpenLeaf(ctx,{passage:p});
+      ctx.globalAlpha=1;doorwayActors(p);
       // Restore the foreground actor only on the approach side of the door.
       if(underEave && distanceToThreshold(p,P)>0 && Math.abs(alongThreshold(p,P))<p.width/2+36){
         ctx.globalAlpha=eaveView.fade;ctx.drawImage(eaveView,P.x-eave/2,P.y-eave/2,eave,eave);
@@ -5382,7 +5380,7 @@ function render() {
         }
     }
     for(const e of vis)if(e!==P && e.kind==='human' && !e.sit && !e.captive && e.fac!=='bandit' && e.sid!=='sid')
-      castLight(lctx,e,e.ang,.35,180,.70);
+      shadedLight(lctx,e,false,{x:e.x,y:e.y,r:180,z:34,size:1.5,ang:e.ang,half:.35,carrier:e},b=>castLight(b,e,e.ang,.35,180,.70));
     for(const l of siteLights())if(inView(l.x,l.y,l.r))castLight(lctx,l,l.angle,l.half,l.r,.91);
       drawRoomLights(lctx,inView,false);
       for(const pane of windows)windowGlow(lctx,pane,false);
@@ -16250,14 +16248,17 @@ function winterFireBounce(g,fire,tint,dark){
   // The nearest coals illuminate the snow below seats and the cooking frame.
   // The larger penumbra still respects the buildings and fences in lightFootprint.
   const radius=fire.indoor?68:fire.field?98:fire===FIRE?136:124;
-  const fall=g.createRadialGradient(fire.x,fire.y,2,fire.x,fire.y,radius);
-  const color=tint?'248,161,79':'0,0,0',power=(tint?dark*.27:.85)*flick;
-  for(const [at,fraction] of [[0,tint ? .30 : 1],[.25,.78],[.5,.4],[.75,.1],[1,0]]){
-    fall.addColorStop(at,'rgba('+color+','+power*fraction+')');
-  }
-  if(tint)fall.addColorStop(.08,'rgba(248,161,79,'+power*.64+')');
-  g.fillStyle=fall;g.fill(lightFootprint(fire,0,Math.PI,radius));
-  softLamp(g,fire.x,fire.y+2,47,39,(tint?dark*.10:.64)*flick,tint?'255,167,77':'0,0,0');
+  const light={x:fire.x,y:fire.y,r:radius,z:fire.field?12:16,size:fire.field?2.5:3.5};
+  shadedLight(g,fire,tint,light,b=>{
+    const fall=b.createRadialGradient(fire.x,fire.y,2,fire.x,fire.y,radius);
+    const color=tint?'248,161,79':'0,0,0',power=tint?.27:.85;
+    for(const [at,fraction] of [[0,tint ? .30 : 1],[.25,.78],[.5,.4],[.75,.1],[1,0]]){
+      fall.addColorStop(at,'rgba('+color+','+power*fraction+')');
+    }
+    if(tint)fall.addColorStop(.08,'rgba(248,161,79,'+power*.64+')');
+    b.fillStyle=fall;b.fill(lightFootprint(fire,0,Math.PI,radius));
+    softLamp(b,fire.x,fire.y+2,47,39,tint?.10:.64,tint?'255,167,77':'0,0,0');
+  },flick*(tint?dark:1));
 }
 // Distances from the open end of the 46px boarded section, in world pixels.
 const pitBoardOffsets=[0,12,23,36,46];
@@ -16388,16 +16389,121 @@ function paintWindowLamps(g,h,side,tex,lift,along,across){
   }
   winterGlassMasks.push({mask,opacity});
 }
-function porchLight(g,width,center,dusk,mask){
-  const length=66,far=width*.65;
-  g.save();g.translate(center,0);
-  g.beginPath();g.moveTo(-width/2,0);g.lineTo(width/2,0);
-  g.lineTo(far+6,length);g.lineTo(6-far,length);g.closePath();g.clip();
-  const color=mask?'0,0,0':'255,211,148',falloff=g.createLinearGradient(0,0,0,length);
-  falloff.addColorStop(0,'rgba('+color+','+Math.min(.94,1.3*dusk)+')');
-  falloff.addColorStop(.55,'rgba('+color+','+(.65*dusk)+')');
-  falloff.addColorStop(1,'rgba('+color+',0)');
-  g.fillStyle=falloff;g.fillRect(-far,0,2*far+6,length);g.restore();
+// Свет из открытой двери: освещённая комната светит сквозь проём. Источник
+// не точка, а светлая глубина комнаты, поэтому у порога край чёткий, а дальше
+// полутень растёт и края веера плавно гаснут; яркость падает с расстоянием.
+// Люди в проёме и на крыльце отбрасывают тень.
+const doorSpillReach=84,doorSpills=new Map();
+// Широкий проём освещает свет глубже в комнате, веер не раскрывается сильнее.
+const doorSpillDepth=width=>Math.max(26,Math.round(width)*.8);
+function doorSpill(width){
+  const key=Math.max(1,Math.round(width));
+  let c=doorSpills.get(key);
+  if(c)return c;
+  const R=doorSpillReach,D=doorSpillDepth(key),w=R*2,h=R+8,half=key/2+1,glow=Math.max(30,key*1.4)/2;
+  c=winterCanvas(w,h);
+  const g=c.getContext('2d'),im=g.createImageData(w,h),d=im.data;
+  for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+    const x=i+.5-R,y=j+.5-6;
+    // Доля светлой глубины комнаты, видная из этой точки сквозь проём.
+    let seen;
+    if(y<=0)seen=Math.abs(x)<half?1:0;
+    else{
+      const k=(y+D)/y,lo=x+(-half-x)*k,hi=x+(half-x)*k;
+      seen=clamp((Math.min(hi,glow)-Math.max(lo,-glow))/(2*glow),0,1);
+    }
+    const t=clamp((Math.hypot(x,y+D)-D)/R,0,1),power=seen*Math.pow(1-t,2.1);
+    const o=(j*w+i)*4;d[o]=255;d[o+1]=211;d[o+2]=148;d[o+3]=Math.round(255*Math.min(1,power*1.15));
+  }
+  g.putImageData(im,0,0);
+  doorSpills.set(key,c);return c;
+}
+// Куда свет из проёма доходит: лучи из середины проёма до первой створки,
+// косяка, стенки тамбура или стены. Створки двигаются, поэтому в ключе их ход.
+function doorReach(p,ax,ay,R){
+  const key=[Math.round(ax*4),Math.round(ay*4),Math.round(p.open*64),navRevision].join();
+  if(p.reach?.key===key)return p.reach.path;
+  const from={x:ax-p.nx*2,y:ay-p.ny*2},out=Math.atan2(p.ny,p.nx),half=1.52,steps=26;
+  const reach=a=>npcBarrier(from,Math.cos(a),Math.sin(a),R,null,'light');
+  const path=new Path2D(),point=(a,r)=>path.lineTo(from.x+Math.cos(a)*r,from.y+Math.sin(a)*r);
+  // A sharp corner between a leaf and open ground is bracketed, as for torches.
+  function edge(a,r,b,s,depth){
+    if(depth && Math.abs(r-s)>8){const mid=(a+b)/2,m=reach(mid);edge(a,r,mid,m,depth-1);edge(mid,m,b,s,depth-1);}
+    else point(b,s);
+  }
+  path.moveTo(from.x-p.nx*4,from.y-p.ny*4);
+  let a=out-half,r=reach(a);point(a,r);
+  for(let i=1;i<=steps;i++){const b=out-half+half*2*i/steps,s=reach(b);edge(a,r,b,s,3);a=b;r=s;}
+  path.closePath();
+  p.reach={key,path};return path;
+}
+// g в мировых координатах. strength — сила у порога.
+let porchScratch=null;
+function porchLight(g,p,width,center,strength,tint){
+  const D=doorSpillDepth(width),R=doorSpillReach;
+  const ax=p.x+p.ny*center,ay=p.y-p.nx*center;
+  const light={x:ax-p.nx*D,y:ay-p.ny*D,r:R+D,z:56,size:2.5,v:Math.round(width)+','+Math.round(p.open*64),
+    floor:winterFloor(ax+p.nx*4,ay+p.ny*4),outdoor:true};
+  const spill=b=>{
+    b.save();b.clip(doorReach(p,ax,ay,R+8));
+    b.transform(p.ny,-p.nx,p.nx,p.ny,ax,ay);
+    b.drawImage(doorSpill(width),-R,-6);b.restore();
+  };
+  shadedLight(g,p,tint,light,b=>{
+    const size=b.canvas.width;
+    // Тень створки или стенки тамбура тоже с мягким краем.
+    if(size>320 || b.canvas.height!==size){spill(b);return;}
+    if(!porchScratch || porchScratch.width!==size)porchScratch=winterCanvas(size,size);
+    const s=porchScratch.getContext('2d');
+    s.resetTransform();s.clearRect(0,0,size,size);s.setTransform(b.getTransform());spill(s);
+    b.save();b.resetTransform();b.drawImage(lightBlur(porchScratch,3),0,0);b.restore();
+  },strength);
+}
+// Проём открытой двери на стене. Днём комната темнее улицы, ночью в
+// проёме виден освещённый вход: светлый пол у порога, к притолоке и к
+// откосам темнее.
+function litDoorway(p){
+  return perspective && p.house && p.kind!=='gap' && p.open>.02 && winterHouseLight(p.house) &&
+    (cam.x-p.x)*p.nx+(cam.y+residenceTilt-p.y)*p.ny>0;
+}
+const doorwayGlows=[];
+function doorwayGlow(mask){
+  if(doorwayGlows[+mask])return doorwayGlows[+mask];
+  const w=32,h=48,c=winterCanvas(w,h),g=c.getContext('2d'),im=g.createImageData(w,h),d=im.data;
+  for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+    const u=(i+.5)/w,v=1-(j+.5)/h;
+    const reveal=.5+.5*Math.pow(Math.sin(Math.PI*u),.7),lintel=1-.45*clamp((v-.78)/.22,0,1);
+    const b=(.42+.58*Math.pow(1-v,1.6))*reveal*lintel,o=(j*w+i)*4;
+    if(mask){d[o]=d[o+1]=d[o+2]=0;d[o+3]=Math.round(255*b);}
+    else{
+      d[o]=Math.round(78+(236-78)*b);d[o+1]=Math.round(56+(194-56)*b);d[o+2]=Math.round(36+(138-36)*b);d[o+3]=255;
+    }
+  }
+  g.putImageData(im,0,0);return doorwayGlows[+mask]=c;
+}
+function paintLitDoorway(g,p,mask){
+  const dusk=darkness();
+  if(!dusk || !litDoorway(p))return;
+  const height=winterDoorHeight(p),half=p.width/2;
+  const ax=p.x-p.ny*half,ay=p.y+p.nx*half,bx=p.x+p.ny*half,by=p.y-p.nx*half;
+  const [adx,ady]=doorTopOffset(p,ax,ay,height),[bdx,bdy]=doorTopOffset(p,bx,by,height);
+  const open=clamp(p.open*2,0,1);
+  g.save();g.beginPath();g.moveTo(ax,ay);g.lineTo(bx,by);g.lineTo(bx+bdx,by+bdy);g.lineTo(ax+adx,ay+ady);g.closePath();g.clip();
+  g.globalAlpha*=mask?Math.min(.94,1.3*dusk)*open:clamp(dusk*1.5,0,1)*open;
+  // The texture's bottom row sits on the threshold, its top under the lintel.
+  const art=doorwayGlow(mask),tx=(adx+bdx)/2,ty=(ady+bdy)/2;
+  g.transform((bx-ax)/art.width,(by-ay)/art.width,-tx/art.height,-ty/art.height,ax+tx,ay+ty);
+  g.drawImage(art,0,0);g.restore();
+}
+// Человек на пороге стоит перед проёмом: стена и свет из проёма его не закрывают.
+function doorwayActors(p){
+  if(p.open<.02)return;
+  for(const e of ents){
+    if(e===P || !e.alive || e.kind!=='human' || e.hidden || e.inside || e.sit)continue;
+    const d=distanceToThreshold(p,e);
+    if(d<-4 || d>16 || Math.abs(alongThreshold(p,e))>p.width/2+4)continue;
+    ctx.save();clipActorAtWinterDoor(ctx,e);ctx.translate(0,snowAtBoots(e)*2.6);drawHuman(e,ctx);ctx.restore();
+  }
 }
 function winterDoorAperture(p){
   const k=groundEase(p.open);
@@ -16414,11 +16520,11 @@ function liftWinterLights(g,inView){
   g.restore();
   for(const p of winterPassages){
     if(!p.house || !inView(p.x,p.y,95) || !winterHouseLight(p.house))continue;
+    paintLitDoorway(g,p,true);
     const width=winterDoorAperture(p);
     if(width<.2)continue;
     const center=p.kind==='swing' && p.width<=48?(p.width-width)/2:0;
-    g.save();g.transform(p.ny,-p.nx,p.nx,p.ny,p.x,p.y);
-    porchLight(g,width,center,dusk,true);g.restore();
+    porchLight(g,p,width,center,Math.min(.94,1.3*dusk),false);
   }
 }
 // In threshold coordinates +y points outside, +x runs along the wall.
@@ -16428,6 +16534,7 @@ function paintWinterThresholds(g,vx,vy,vw,vh){
   for(const p of winterPassages){
     if(!p.house || p.x<vx-90 || p.x>vx+vw+90 || p.y<vy-90 || p.y>vy+vh+90)continue;
     const half=p.width/2,wind=wx*p.ny-wy*p.nx,inward=-(wx*p.nx+wy*p.ny);
+    const world=g.getTransform();
     g.save();g.transform(p.ny,-p.nx,p.nx,p.ny,p.x,p.y);
     if(p.ny===-1 && (p.house.cabin || p.house===fishingHouse)){
       // Both planks bear on the same shallow timber step. Snow meets the low outer lip.
@@ -16468,7 +16575,9 @@ function paintWinterThresholds(g,vx,vy,vw,vh){
     if(width>.2){
       const center=p.kind==='swing' && p.width<=48?half-width/2:0;
       const dusk=darkness();
-      if(dusk && winterHouseLight(p.house))porchLight(g,width,center,dusk,false);
+      if(dusk && winterHouseLight(p.house)){
+        g.save();g.setTransform(world);porchLight(g,p,width,center,Math.min(.94,1.3*dusk),true);g.restore();
+      }
       const gust=p.kind==='gap'?((snow || power) ? .75 : 0):clamp(1-(environmentTime-(p.gustAt??-10))/2.1,0,1);
       if(gust && inward>-.6){
         const air=(.22+power*.78+(snow?.drift||0)*.6)*gust;
@@ -17311,10 +17420,8 @@ function lightLanding(g,r,tint){
   const lit=landingNight();
   if(!lit || !r?.block || r.abandoned)return;
   const [x,y]=landingLamp(r);
-  g.save();g.beginPath();g.rect((r.x+16.34)*T,(r.y+1)*T,4.7*T,9*T);
-  g.rect((r.x+12)*T,(r.y+4.6)*T,4.35*T,2.05*T);g.clip();
-  softLamp(g,x,y,224,157,lit*(tint?.16:.73),tint?'247,191,119':'0,0,0');
-  g.restore();
+  const hall=b=>{b.rect((r.x+16.34)*T,(r.y+1)*T,4.7*T,9*T);b.rect((r.x+12)*T,(r.y+4.6)*T,4.35*T,2.05*T);};
+  shadedLamp(g,r,tint,{x,y,r:224,z:70,size:3},224,157,tint?.16:.73,tint?'247,191,119':'0,0,0',hall,lit);
 }
 function landingExposure(e){
   const r=winterFloor(e.x,e.y);
@@ -19059,6 +19166,429 @@ function paintSwingSeats(g,p,x,y,dx,dy){
   }
 }
 
+// Тени от костров, печей, ламп, дверных проёмов и фонариков жителей.
+// Каждый такой источник рисует свой свет в отдельную маску (полразрешения мира).
+// Из маски стирается тень за людьми, зверями, деревьями, дворовым инвентарём
+// и мебелью. Длина тени считается по высоте огня и предмета: низкий костёр
+// тянет тень человека до края света, лампа под потолком даёт короткую.
+// Человек и зверь отбрасывают настоящий силуэт (ноги, пальто, руки, голова),
+// заготовленный заранее: у ног тень чёткая, к концу плавно размывается,
+// потому что огонь и лампа не точка. Выключить: #light-shadow-off.
+const LIGHT_SHADOWS=SHADOWS && !/light-shadow-off/.test(location.hash);
+const lightMasks=new Map();
+// Предмет высотой height на расстоянии dist от источника на высоте light.z.
+function lightShadowReach(light,dist,height){
+  const room=Math.max(6,light.r-dist+14);
+  if(height>=light.z-2)return room;
+  return clamp(dist*height/(light.z-height),2,room);
+}
+function lightFittingHeight(o){
+  if(o.k==='crate')return 14;
+  if(o.k!=='roomFitting' || o.stairEdge || o.inStairBarricade)return 0;
+  return o.fitting==='bedroll'?6:fittingHeight[o.fitting]||28;
+}
+function convexHull(points){
+  const p=points.slice().sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+  const cross=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);
+  const lower=[],upper=[];
+  for(const q of p){while(lower.length>1 && cross(lower[lower.length-2],lower[lower.length-1],q)<=0)lower.pop();lower.push(q);}
+  for(let i=p.length-1;i>=0;i--){const q=p[i];while(upper.length>1 && cross(upper[upper.length-2],upper[upper.length-1],q)<=0)upper.pop();upper.push(q);}
+  upper.pop();lower.pop();return lower.concat(upper);
+}
+// Размытие уменьшением и обратным растяжением: работает и там, где у холста нет filter.
+// Буферы общие, результат надо использовать сразу.
+const blurBuffers=new Map();
+function lightBlur(c,step){
+  const w=Math.max(2,Math.round(c.width/step)),h=Math.max(2,Math.round(c.height/step));
+  const key=[c.width,c.height,w,h].join();
+  let buf=blurBuffers.get(key);
+  if(!buf){
+    buf={small:winterCanvas(w,h),mid:winterCanvas(w*2,h*2),out:winterCanvas(c.width,c.height)};
+    blurBuffers.set(key,buf);
+  }
+  for(const k of ['small','mid','out']){
+    const g=buf[k].getContext('2d');g.resetTransform();g.globalCompositeOperation='copy';
+    g.imageSmoothingEnabled=true;g.imageSmoothingQuality='low';
+  }
+  buf.small.getContext('2d').drawImage(c,0,0,w,h);
+  buf.mid.getContext('2d').drawImage(buf.small,0,0,w*2,h*2);
+  buf.out.getContext('2d').drawImage(buf.mid,0,0,c.width,c.height);
+  return buf.out;
+}
+// Чёткий край у основания (grad: 1 → 0) и размытый дальше, сумма по альфе.
+function contactSoften(c,step,grad){
+  const soft=lightBlur(c,step),out=winterCanvas(c.width,c.height),o=out.getContext('2d');
+  const part=(src,inverse)=>{
+    const t=winterCanvas(c.width,c.height),g=t.getContext('2d');g.drawImage(src,0,0);
+    g.globalCompositeOperation='destination-in';g.fillStyle=grad(g,inverse);g.fillRect(0,0,c.width,c.height);
+    return t;
+  };
+  o.globalCompositeOperation='lighter';
+  o.drawImage(part(c,false),0,0);o.drawImage(part(soft,true),0,0);
+  return out;
+}
+// Силуэт в заготовке: x поперёк, y — высота от земли (0 у ног, 1 — макушка).
+const lightStamps=new Map();
+const stampW=64,stampH=128,stampPad=10,stampU=stampH-2*stampPad;
+// Две половины одной заготовки: near — чёткая у ног и гаснет к голове, far —
+// наоборот. Дальнюю половину shadedLight размывает по размеру огня (полутень).
+function silhouetteStamp(key,split,draw){
+  key+=','+split;
+  let c=lightStamps.get(key);
+  if(c)return c;
+  const raw=winterCanvas(stampW,stampH),g=raw.getContext('2d');
+  const X=x=>stampW/2+x*stampU,Y=y=>stampH-stampPad-y*stampU,R=r=>r*stampU;
+  const shape={
+    oval(x,y,rx,ry){g.beginPath();g.ellipse(X(x),Y(y),R(rx),R(ry),0,0,Math.PI*2);g.fill();},
+    limb(ax,ay,bx,by,ra,rb){
+      const len=Math.hypot(bx-ax,by-ay)||1,nx=(ay-by)/len,ny=(bx-ax)/len;
+      g.beginPath();g.moveTo(X(ax+nx*ra),Y(ay+ny*ra));g.lineTo(X(bx+nx*rb),Y(by+ny*rb));
+      g.lineTo(X(bx-nx*rb),Y(by-ny*rb));g.lineTo(X(ax-nx*ra),Y(ay-ny*ra));g.fill();
+      shape.oval(ax,ay,ra,ra);shape.oval(bx,by,rb,rb);
+    },
+    poly(points){g.beginPath();for(const [x,y] of points)g.lineTo(X(x),Y(y));g.fill();}
+  };
+  g.fillStyle='#000';draw(shape);
+  const half=far=>{
+    const out=winterCanvas(stampW,stampH),o=out.getContext('2d');o.drawImage(raw,0,0);
+    o.globalCompositeOperation='destination-in';
+    // The ambient sky fills the far end of a long shadow a little.
+    const f=o.createLinearGradient(0,Y(0),0,Y(1));
+    const from=split*.3,dense=k=>'rgba(0,0,0,'+(.97-.12*k)+')';
+    if(far){f.addColorStop(0,'rgba(0,0,0,0)');f.addColorStop(from,'rgba(0,0,0,0)');f.addColorStop(split,dense(split));f.addColorStop(1,dense(1));}
+    else{f.addColorStop(0,dense(0));f.addColorStop(from,dense(from));f.addColorStop(split,'rgba(0,0,0,0)');}
+    o.fillStyle=f;o.fillRect(0,0,stampW,stampH);return out;
+  };
+  c={near:half(false),far:half(true)};
+  lightStamps.set(key,c);return c;
+}
+// Человек в зимнем пальто. side: в профиль, лицом к +x; stride от -1 до 1.
+function humanStamp(view,pose,stride,armed,split){
+  const step=Math.round(stride*2)/2;
+  return silhouetteStamp(['h',view,pose,step,armed|0].join(),split,s=>{
+    if(pose==='sit'){
+      // Сидя на бревне: колени впереди, ладони на коленях. Высота 0.72 роста.
+      const k=1/.72,y=v=>v*k;
+      if(view==='side'){
+        s.limb(-.02,y(.27),.19,y(.3),.055*k,.045*k);s.limb(.19,y(.29),.21,y(.03),.04*k,.034*k);
+        s.oval(.24,y(.02),.05*k,.022*k);
+        s.poly([[-.11,y(.24)],[.06,y(.24)],[.07,y(.5)],[.03,y(.59)],[-.08,y(.59)],[-.12,y(.46)]]);
+        s.limb(.01,y(.56),.17,y(.34),.034*k,.03*k);
+        s.oval(-.01,y(.655),.062*k,.068*k);s.oval(-.02,y(.68),.072*k,.052*k);s.oval(.055,y(.65),.016*k,.012*k);
+        if(armed)s.limb(-.1,y(.3),-.06,y(.72),.015*k,.015*k);
+      }else{
+        for(const v of [-1,1]){s.limb(v*.08,y(.02),v*.09,y(.3),.04*k,.05*k);s.oval(v*.08,y(.015),.045*k,.02*k);}
+        s.poly([[-.13,y(.24)],[.13,y(.24)],[.14,y(.5)],[.12,y(.58)],[-.12,y(.58)],[-.14,y(.5)]]);
+        for(const v of [-1,1])s.limb(v*.14,y(.55),v*.11,y(.33),.036*k,.03*k);
+        s.oval(0,y(.62),.04*k,.04*k);s.oval(0,y(.66),.058*k,.068*k);s.oval(0,y(.68),.068*k,.055*k);
+        if(armed)s.limb(.1,y(.48),.12,y(.75),.015*k,.015*k);
+      }
+      return;
+    }
+    if(view==='side'){
+      const reach=.13*step;
+      // Шагающие ноги, ботинки носком вперёд.
+      for(const v of [1,-1]){
+        const foot=v*reach,knee=v*reach*.55+.02;
+        s.limb(0,.47,knee,.25,.05,.042);s.limb(knee,.25,foot,.03,.042,.034);
+        s.oval(foot+.025,.02,.048,.022);
+      }
+      // Полы пальто и корпус с лёгким наклоном вперёд.
+      s.poly([[-.11,.3],[.1,.3],[.09,.5],[.08,.7],[.05,.8],[-.06,.8],[-.09,.68],[-.1,.5]]);
+      s.limb(.01,.76,-.11*step,.45,.036,.03);
+      s.oval(-.11*step,.43,.028,.032);
+      s.oval(.01,.835,.038,.04);
+      s.oval(.015,.905,.064,.07);s.oval(0,.93,.075,.054);s.oval(.07,.895,.016,.012);
+      if(armed)s.limb(-.1,.46,-.05,.97,.016,.016);
+    }else{
+      for(const v of [-1,1]){
+        s.limb(v*.055,.03,v*.062,.47,.032,.046);s.oval(v*.058,.016,.04,.02);
+        s.limb(v*.142,.77,v*.158,.44,.038,.03);s.oval(v*.158,.42,.028,.032);
+      }
+      s.poly([[-.135,.29],[.135,.29],[.12,.5],[.14,.72],[.12,.8],[-.12,.8],[-.14,.72],[-.12,.5]]);
+      s.oval(0,.835,.042,.04);
+      s.oval(0,.905,.058,.07);s.oval(0,.925,.07,.055);
+      if(armed)s.limb(.09,.66,.12,.98,.016,.016);
+    }
+  });
+}
+// Волк или собака и олень: в профиль длинное тело на четырёх ногах.
+function beastStamp(view,deer,low,stride,split){
+  const step=Math.round(stride*2)/2;
+  return silhouetteStamp(['b',view,deer|0,low|0,step].join(),split,s=>{
+    if(low){
+      // Лежит, свернувшись: низкий бугор с головой.
+      if(view==='side'){s.oval(0,.32,.45,.3);s.oval(.42,.42,.16,.14);}
+      else{s.oval(0,.32,.2,.3);s.oval(0,.45,.12,.13);}
+      return;
+    }
+    if(view==='side'){
+      const legTop=deer?.52:.56,body=deer?.62:.64;
+      for(const [x,v] of [[.3,1],[.24,-1],[-.27,-1],[-.33,1]]){
+        const foot=x+v*.07*step;
+        s.limb(x,legTop,(x+foot)/2+.02,.26,deer?.04:.055,deer?.03:.042);
+        s.limb((x+foot)/2+.02,.26,foot,.02,deer?.03:.042,deer?.022:.032);
+      }
+      s.oval(0,body,deer?.4:.42,deer?.13:.16);
+      if(deer){
+        s.limb(.3,.66,.44,.86,.08,.055);s.oval(.5,.87,.085,.055);s.oval(.59,.84,.05,.034);
+        s.oval(.43,.93,.03,.05);
+        s.limb(.47,.91,.42,1,.012,.01);s.limb(.45,.97,.36,1,.01,.008);s.limb(.48,.95,.53,1,.01,.008);
+        s.oval(-.4,.66,.05,.04);
+      }else{
+        s.limb(.33,.68,.5,.78,.11,.08);s.oval(.55,.78,.1,.075);s.oval(.68,.74,.075,.04);
+        s.oval(.5,.9,.03,.06);s.limb(-.38,.66,-.62,.46,.06,.035);
+      }
+    }else{
+      for(const v of [-1,1]){s.limb(v*.075,.55,v*.08,.02,.045,.03);}
+      s.oval(0,deer?.62:.64,.12,deer?.14:.17);
+      s.oval(0,deer?.86:.78,.085,.08);
+      if(deer){s.limb(-.05,.9,-.16,1,.012,.01);s.limb(.05,.9,.16,1,.012,.01);}
+      else{s.oval(-.06,.88,.025,.05);s.oval(.06,.88,.025,.05);}
+    }
+  });
+}
+// Заготовка ложится вдоль луча от ног. Каждая высота t силуэта падает на
+// землю там, куда её проецирует огонь: u = dist·h/(z−h), не дальше края
+// света. Лучи расходятся, поэтому тень к концу шире.
+function castStamp(g,stamp,dist,light,height,across,flip,alpha){
+  if(alpha<.02)return;
+  const room=Math.max(6,light.r-dist+14),pad=stampPad/stampU,base=stampH-stampPad;
+  // Пламя и его зарево светят и сверху: тень человека ложится целиком,
+  // а не одними ногами, которые ниже углей.
+  const z=Math.max(light.z,height*1.4);
+  const at=t=>{
+    if(t<=0)return t*dist*height/z;
+    const h=t*height;
+    return Math.min(room,dist*h/(z-h));
+  };
+  const slices=8;
+  g.save();g.globalAlpha*=alpha;
+  for(let i=0;i<slices;i++){
+    const t0=-pad+(1+2*pad)*i/slices,t1=-pad+(1+2*pad)*(i+1)/slices,u0=at(t0),u1=at(t1);
+    if(u1-u0<.05)continue;
+    const top=base-t1*stampU,bottom=base-t0*stampU,kx=(u1-u0)/(bottom-top);
+    const ky=across/stampU*Math.min(2.4,(dist+Math.max(0,(u0+u1)/2))/dist)*flip;
+    // Stamp (px,py) → frame: x along the ray from the feet, y across it.
+    g.save();g.transform(0,ky,-kx,0,u0+bottom*kx,-stampW/2*ky);
+    g.drawImage(stamp,0,top,stampW,bottom-top,0,top,stampW,bottom-top);
+    g.restore();
+  }
+  g.restore();
+}
+// Полутень растёт с удалением от ног: чем ближе к огню и чем он меньше,
+// тем длиннее чёткая часть. Возвращает долю роста, где тень уже размыта.
+const stampSplits=[.12,.25,.4,.6];
+function sharpSplit(light,dist,height){
+  const z=Math.max(light.z,height*1.4),sharp=Math.max(6,dist*2.4/light.size),t=sharp*z/(height*(dist+sharp));
+  return stampSplits.reduce((best,k)=>Math.abs(k-t)<Math.abs(best-t)?k:best);
+}
+// Лицом или спиной к огню видна ширина плеч, боком — шаг и руки. Между ними
+// оба силуэта сливаются в поворот на три четверти.
+function castBody(g,e,lx,ly,light,layer,height,back,front,side,frontW,sideW){
+  const dx=e.x-lx,dy=e.y-ly,dist=Math.hypot(dx,dy);
+  if(dist<1)return;
+  const angle=Math.atan2(dy,dx),turn=(e.ang||0)-angle,c=Math.abs(Math.cos(turn)),s=Math.sin(turn);
+  const split=sharpSplit(light,dist+back,height);
+  g.save();g.translate(e.x,e.y);g.rotate(angle);g.translate(back,0);
+  castStamp(g,front(split)[layer],dist+back,light,height,frontW*(.45+.55*c),1,clamp(c*1.8,0,1));
+  castStamp(g,side(split)[layer],dist+back,light,height,sideW,s<0?-1:1,clamp(Math.abs(s)*1.8,0,1));
+  g.restore();
+}
+// Коробка: стол, шкаф, печь, ящик. Сам предмет остаётся освещённым.
+function paintBoxLightShadow(g,o,height,lx,ly,light){
+  // A stove's own fire and a lamp on a table sit in or against the fitting.
+  if(lx>o.x-14 && lx<o.x+o.w+14 && ly>o.y-14 && ly<o.y+o.h+14)return;
+  const foot=[[o.x,o.y],[o.x+o.w,o.y],[o.x+o.w,o.y+o.h],[o.x,o.y+o.h]];
+  const far=foot.map(([x,y])=>{
+    const dx=x-lx,dy=y-ly,d=Math.hypot(dx,dy)||1,k=1+lightShadowReach(light,d,height)/d;
+    return [lx+dx*k,ly+dy*k];
+  });
+  const hull=convexHull(foot.concat(far)),path=new Path2D();
+  path.moveTo(...hull[0]);for(const q of hull.slice(1))path.lineTo(...q);path.closePath();
+  path.rect(o.x,o.y,o.w,o.h);
+  g.fillStyle='#000d';g.fill(path,'evenodd');
+}
+function paintTreeLightShadow(g,tree,lx,ly,light){
+  const dx=tree.x-lx,dy=tree.y-ly,dist=Math.hypot(dx,dy);
+  if(dist<1)return;
+  const length=lightShadowReach(light,dist,220),angle=Math.atan2(dy,dx);
+  g.save();g.translate(tree.x,tree.y);g.rotate(angle);
+  g.drawImage(tree.art.shadow,length*.12,-tree.size*.32,length,tree.size*.64);
+  const trunk=g.createLinearGradient(0,0,length*.7,0);
+  trunk.addColorStop(0,'#000');trunk.addColorStop(1,'transparent');
+  g.fillStyle=trunk;g.beginPath();g.ellipse(length*.35,0,length*.36,2.6,0,0,Math.PI*2);g.fill();
+  g.restore();
+}
+function paintFigureLightShadow(g,e,lx,ly,light,layer){
+  const sit=e.sit || e.wounded,size=e.shoreChild ? .73 : 1;
+  const low=sit ? (e.wounded?.5:.72) : e.crouch ? .72 : 1;
+  const pose=GAIT.get(e)||motionIdle,stride=sit?0:Math.cos(pose.cycle||0)*(pose.drive||0);
+  const armed=!!(WP[e.wpn] && !WP[e.wpn].melee),kind=sit?'sit':'stand';
+  castBody(g,e,lx,ly,light,layer,46*low*size*(1-.33*snowAtBoots(e)),5*size*(sit?1.3:1),
+    k=>humanStamp('front',kind,0,armed,k),k=>humanStamp('side',kind,stride,armed,k),46*size,56*size);
+}
+function paintBeastLightShadow(g,e,lx,ly,light,layer){
+  const deer=e.kind==='deer',low=!!(e.dead||e.sleep||e.rest);
+  const pose=GAIT.get(e),stride=low?0:Math.cos(pose?.cycle||0)*(pose?.drive||0);
+  const height=(deer?40:25)*(low?.45:1),span=deer?27:19;
+  castBody(g,e,lx,ly,light,layer,height,deer?4.5:3.5,k=>beastStamp('front',deer,low,0,k),k=>beastStamp('side',deer,low,stride,k),
+    span*.9,span*1.15);
+}
+// Направление на предмет; для фонарика жителя — только внутри конуса.
+function inLightCone(light,x,y,margin){
+  if(light.ang==null)return true;
+  const dist=Math.hypot(x-light.x,y-light.y);
+  return Math.abs(angD(light.ang,Math.atan2(y-light.y,x-light.x)))<=light.half+Math.atan2(margin,Math.max(1,dist-margin));
+}
+let boxShade=null;
+function paintStaticLightShadows(b,light){
+  const floor=light.floor!==undefined?light.floor:winterFloor(light.x,light.y),r=light.r;
+  // Мебель: одна тень от центра огня, затем общее размытие края.
+  let boxes=null;
+  for(const o of light.outdoor?[]:objs){
+    const height=lightFittingHeight(o);
+    if(!height || o.x+o.w<light.x-r || o.x>light.x+r || o.y+o.h<light.y-r || o.y>light.y+r)continue;
+    const cx=o.x+o.w/2,cy=o.y+o.h/2;
+    if(winterFloor(cx,cy)!==floor || !inLightCone(light,cx,cy,Math.max(o.w,o.h)))continue;
+    if(!boxes){
+      const size=b.canvas.width;
+      if(!boxShade || boxShade.width!==size)boxShade=winterCanvas(size,size);
+      boxes=boxShade.getContext('2d');boxes.resetTransform();boxes.clearRect(0,0,size,size);
+      boxes.setTransform(b.getTransform());
+    }
+    paintBoxLightShadow(boxes,o,height,light.x,light.y,light);
+  }
+  if(boxes && light.carrier){b.save();b.resetTransform();b.globalAlpha=.9;b.drawImage(boxShade,0,0);b.restore();}
+  else if(boxes){
+    const sharp=boxShade,soft=lightBlur(sharp,3);
+    b.save();b.resetTransform();b.globalAlpha=.55;b.drawImage(sharp,0,0);
+    b.globalAlpha=.8;b.drawImage(soft,0,0);b.restore();
+  }
+  if(floor)return;
+  // Swings and slides rebuild a projected sprite per bearing: one pass from the
+  // centre of the flame, softened by that sprite's own blur.
+  for(const p of atlasProps){
+    if(!p.yard || Math.hypot(p.x-light.x,p.y-light.y)>r+Math.hypot(p.width,p.height))continue;
+    if(!inLightCone(light,p.x,p.y,Math.hypot(p.width,p.height)))continue;
+    paintYardBeamShadow(b,p,{x:light.x,y:light.y,ang:0},r,Math.PI);
+  }
+  for(const tree of treesInRect(light.x-r,light.y-r,light.x+r,light.y+r)){
+    const dist=Math.hypot(tree.x-light.x,tree.y-light.y);
+    if(dist<1 || dist>=r || !inLightCone(light,tree.x,tree.y,tree.size*.25))continue;
+    paintTreeLightShadow(b,tree,light.x,light.y,light);
+  }
+}
+// Люди и звери в пределах света и в прямой видимости от огня.
+function lightBlockers(light){
+  const list=[];
+  for(const e of ents){
+    if(e===light.carrier || !e.alive || (e.kind!=='human' && e.kind!=='deer' && e.kind!=='dog'))continue;
+    if(e.kind==='human' && (e.hidden || e.inside))continue;
+    const dx=e.x-light.x,dy=e.y-light.y,dist=Math.hypot(dx,dy);
+    if(dist<4 || dist>=light.r || !inLightCone(light,e.x,e.y,10))continue;
+    if(npcBarrier(light,dx/dist,dy/dist,dist,null,'light')<dist-1)continue;
+    list.push(e);
+  }
+  return list;
+}
+function paintMovingLightShadows(g,light,list,layer){
+  for(const e of list){
+    if(e.kind==='human')paintFigureLightShadow(g,e,light.x,light.y,light,layer);
+    else paintBeastLightShadow(g,e,light.x,light.y,light,layer);
+  }
+}
+// Обе половины тени рисуются сложением альфы: полосы растяжки сходятся без швов.
+// Тень людей и зверей считается один раз на оба прохода света (тьма и тёплый
+// цвет) и только в той части маски, куда она падает.
+const shadeLayers=new Map();
+function shadeBounds(light,list,left,top,size){
+  let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+  for(const e of list){
+    const dx=e.x-light.x,dy=e.y-light.y,d=Math.hypot(dx,dy)||1,room=Math.max(6,light.r-d+14)+12;
+    for(const [x,y,w] of [[e.x,e.y,30],[e.x+dx/d*room,e.y+dy/d*room,72]]){
+      x0=Math.min(x0,x-w);y0=Math.min(y0,y-w);x1=Math.max(x1,x+w);y1=Math.max(y1,y+w);
+    }
+  }
+  const sx=clamp(Math.floor((x0-left)*.5),0,size),sy=clamp(Math.floor((y0-top)*.5),0,size);
+  return [sx,sy,clamp(Math.ceil((x1-left)*.5),0,size)-sx,clamp(Math.ceil((y1-top)*.5),0,size)-sy];
+}
+function paintBlockerShadows(shade,light,list,left,top){
+  const size=shade.width,[sx,sy,sw,sh]=shadeBounds(light,list,left,top,size);
+  const o=shade.getContext('2d');
+  o.resetTransform();o.globalCompositeOperation='source-over';
+  const last=shade.rect;if(last)o.clearRect(...last);
+  shade.rect=sw<2 || sh<2?null:[sx,sy,sw,sh];
+  if(!shade.rect)return;
+  let buf=shadeLayers.get(size);
+  if(!buf){buf={far:winterCanvas(size,size),small:winterCanvas(size,size),mid:winterCanvas(size,size)};shadeLayers.set(size,buf);}
+  const far=buf.far.getContext('2d'),sharp=light.size<2;
+  far.resetTransform();far.globalCompositeOperation='source-over';far.clearRect(sx,sy,sw,sh);
+  // Фонарик почти точка: его тень чёткая по всей длине.
+  for(const [g,layer] of [[o,'near'],[sharp?o:far,'far']]){
+    g.setTransform(.5,0,0,.5,-left*.5,-top*.5);g.globalCompositeOperation='lighter';
+    paintMovingLightShadows(g,light,list,layer);g.resetTransform();
+  }
+  if(sharp){o.globalCompositeOperation='source-over';return;}
+  // Полутень: дальнюю половину уменьшить и растянуть обратно (размытие по размеру огня).
+  const step=clamp(light.size*1.5,2,6),w=Math.max(2,Math.round(sw/step)),h=Math.max(2,Math.round(sh/step));
+  const small=buf.small.getContext('2d'),mid=buf.mid.getContext('2d');
+  for(const g of [small,mid]){g.resetTransform();g.globalCompositeOperation='copy';g.imageSmoothingEnabled=true;}
+  small.drawImage(buf.far,sx,sy,sw,sh,0,0,w,h);
+  mid.drawImage(buf.small,0,0,w,h,0,0,w*2,h*2);
+  o.imageSmoothingEnabled=true;o.drawImage(buf.mid,0,0,w*2,h*2,sx,sy,sw,sh);
+  o.globalCompositeOperation='source-over';
+}
+// paint(g) рисует свет в мировых координатах на полную силу; alpha — мерцание
+// и сумерки, чтобы маска не перерисовывалась каждый кадр.
+function shadedLight(g,owner,tint,light,paint,alpha=1){
+  if(!LIGHT_SHADOWS){g.save();g.globalAlpha*=alpha;paint(g);g.restore();return;}
+  const r=light.r,size=Math.ceil(r),left=light.x-r,top=light.y-r;
+  // One owner can carry two lights (a hearth that is also the room's stove).
+  let slots=lightMasks.get(owner);
+  if(!slots){slots={};lightMasks.set(owner,slots);}
+  const slot=slots[(tint?'t':'h')+size] ||= {mask:winterCanvas(size,size),moving:winterCanvas(size,size)};
+  const key=[light.x,light.y,r,light.ang,light.v,navRevision].join();
+  if(slot.key!==key){
+    const b=slot.mask.getContext('2d');
+    b.setTransform(.5,0,0,.5,-left*.5,-top*.5);b.clearRect(left,top,r*2,r*2);
+    b.globalCompositeOperation='source-over';paint(b);
+    b.save();b.globalCompositeOperation='destination-out';paintStaticLightShadows(b,light);b.restore();
+    slot.key=key;
+  }
+  const list=lightBlockers(light);
+  let source=slot.mask;
+  if(list.length){
+    // Standing and seated people keep the last shadow pass until they move.
+    const sig=[light.x,light.y,r,light.ang,light.v].join()+list.map(e=>{
+      const pose=GAIT.get(e);
+      return [Math.round(e.x*2),Math.round(e.y*2),Math.round((e.ang||0)*40),e.sit|0,e.crouch|0,
+        Math.round(Math.cos(pose?.cycle||0)*(pose?.drive||0)*8)].join();
+    }).join('|');
+    const shade=slots['s'+size] ||= {canvas:winterCanvas(size,size)};
+    if(shade.sig!==sig){shade.sig=sig;shade.n=(shade.n||0)+1;paintBlockerShadows(shade.canvas,light,list,left,top);}
+    const stamp=slot.key+'#'+shade.n;
+    if(slot.sig!==stamp){
+      slot.sig=stamp;
+      const m=slot.moving.getContext('2d');
+      m.resetTransform();m.globalCompositeOperation='copy';m.drawImage(slot.mask,0,0);
+      const box=shade.canvas.rect;
+      if(box){m.globalCompositeOperation='destination-out';m.drawImage(shade.canvas,...box,...box);}
+      m.globalCompositeOperation='source-over';
+    }
+    source=slot.moving;
+  }
+  g.save();g.globalAlpha*=alpha;g.imageSmoothingEnabled=true;
+  g.drawImage(source,left,top,r*2,r*2);g.restore();
+}
+// Лампа или печь с овальным пятном света; clip ограничивает свет комнатой.
+function shadedLamp(g,owner,tint,light,rx,ry,strength,color,clip,alpha=1){
+  shadedLight(g,owner,tint,light,b=>{
+    b.save();if(clip){b.beginPath();clip(b);b.clip();}
+    softLamp(b,light.x,light.y,rx,ry,strength,color);b.restore();
+  },alpha);
+}
+
 // Dimensions are in the same world pixels as the floor plan. The wall along a
 // stair landing gets smaller panes; the apartment windows follow the room bays.
 const residenceFloorHeight=84;
@@ -20724,12 +21254,12 @@ function lightShoreHomes(g,inView,tint){
     const r=home.room,h=home.hearth;
     if(!inView(h.x,h.y,300))continue;
     if(indoors===r){
-      g.save();g.beginPath();g.rect(r.x*T,r.y*T,r.w*T,r.h*T);g.clip();
-      softLamp(g,h.x,h.y,79,63,tint?.24:.84,tint?'224,140,70':'0,0,0');
+      const room=b=>b.rect(r.x*T,r.y*T,r.w*T,r.h*T);
+      shadedLamp(g,h,tint,{x:h.x,y:h.y,r:79,z:16,size:5},79,63,tint?.24:.84,tint?'224,140,70':'0,0,0',room);
       const o=home.lamp,dx=o.fitting==='cupboard'?0:-10;
       const [lx,ly]=raisedOffset(o.x+o.w/2,o.y+o.h/2,fittingHeight[o.fitting],false);
-      softLamp(g,o.x+o.w/2+dx*Math.cos(o.angle)+Math.sin(o.angle)+lx,o.y+o.h/2+dx*Math.sin(o.angle)-Math.cos(o.angle)+ly,39,32,tint?.17:.50,tint?'245,189,112':'0,0,0');
-      g.restore();
+      const x=o.x+o.w/2+dx*Math.cos(o.angle)+Math.sin(o.angle)+lx,y=o.y+o.h/2+dx*Math.sin(o.angle)-Math.cos(o.angle)+ly;
+      shadedLamp(g,o,tint,{x,y,r:39,z:(fittingHeight[o.fitting]||28)+14,size:1.5},39,32,tint?.17:.50,tint?'245,189,112':'0,0,0',room);
     }else if(!indoors && darkness()>.16 && ents.some(e=>e!==P && e.alive && winterFloor(e.x,e.y)===r)){
       const facade=r===fishingRoom?fishingHouse:district.exteriors.find(h=>h.cabin===r);
       const panes=facade?.facadePanes?.[home.wall];
@@ -28197,25 +28727,25 @@ function intro(){if(S.flags.flatStory){winterBulletin('Пятиэтажка','Т
 function drawRoomLights(g,inView,tint){
   lightShoreHomes(g,inView,tint);
   if(stationGenerator && winterFloor(P.x,P.y)===stationRoom){
-    g.save();
-    g.beginPath();g.rect((stationRoom.x+1)*T,(stationRoom.y+.85)*T,(stationRoom.w-2)*T,(stationRoom.h-1.8)*T);g.clip();
-    for(const lamp of stationLamps)softLamp(g,lamp.x,lamp.y+9,104,85,tint?.18:.83,tint?'247,208,156':'0,0,0');
-    g.restore();
+    const room=b=>b.rect((stationRoom.x+1)*T,(stationRoom.y+.85)*T,(stationRoom.w-2)*T,(stationRoom.h-1.8)*T);
+    for(const lamp of stationLamps)shadedLamp(g,lamp,tint,{x:lamp.x,y:lamp.y+9,r:104,z:90,size:3},104,85,
+      tint?.18:.83,tint?'247,208,156':'0,0,0',room);
   }
   lightLanding(g,winterFloor(P.x,P.y),tint);
   const counter=district.clerkCounter,entry=storyEntrance(livingFloor(1));
   if(entry && inView(entry.x,entry.y,90) && !winterFloor(P.x,P.y))
-    softLamp(g,entry.x-entry.width*.52-8,entry.y+5,48,32,tint?.26:.64,tint?'246,191,111':'0,0,0');
+    shadedLamp(g,entry,tint,{x:entry.x-entry.width*.52-8,y:entry.y+5,r:48,z:55,size:2},48,32,
+      tint?.26:.64,tint?'246,191,111':'0,0,0');
   if(counter && inView(counter.x,counter.y,70) && winterFloor(P.x,P.y)===livingFloor(1)){
     const [x,y]=counterLampPoint(counter);
     const [dx,dy]=raisedOffset(counter.x+counter.w/2,counter.y+counter.h/2,fittingHeight[counter.fitting],false);
-    softLamp(g,x+dx,y+dy,34,25,tint?.27:.64,tint?'246,191,111':'0,0,0');
+    shadedLamp(g,counter,tint,{x:x+dx,y:y+dy,r:34,z:40,size:2},34,25,tint?.27:.64,tint?'246,191,111':'0,0,0');
   }
   const heatedRoom=winterFloor(P.x,P.y);
   for(const stove of heatedRoom===barracks?barrackHeaters:[stoveIn(heatedRoom)])if(stoveBurning(stove))
-    softLamp(g,stove.at.x,stove.at.y,69,60,tint?.25:.82,tint?'236,151,76':'0,0,0');
+    shadedLamp(g,stove,tint,{x:stove.at.x,y:stove.at.y,r:69,z:20,size:4},69,60,tint?.25:.82,tint?'236,151,76':'0,0,0');
   for(const h of district.heaters)if(inView(h.x,h.y,120) && !shoreHomes.some(home=>home.hearth===h))
-    softLamp(g,h.x,h.y,98,85,tint?.15:.83,tint?'255,188,116':'0,0,0');
+    shadedLamp(g,h,tint,{x:h.x,y:h.y,r:98,z:24,size:4},98,85,tint?.15:.83,tint?'255,188,116':'0,0,0');
 }
 async function bootBerezki(){
   document.body.classList.add('berezki');
