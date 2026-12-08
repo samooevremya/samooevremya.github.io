@@ -4564,7 +4564,7 @@ function updatePlayer(dt) {
   if (sprint) P.crouch = 0; P.sprinting = sprint;
   const stride=sprint ? 118+72*clamp(1-powder/.76,0,1) : P.crouch ? 62 : 118;
   let sp = stride * (over ? 0.55 : 1) * (1-.55*marshDepth(P.x,P.y));
-  if(ml>.08)sp*=(1-.61*powder)*(1-.23*reedDensity(P.x,P.y));
+  if(ml>.08)sp*=(1-.61*powder)*(1-.23*reedDensity(P.x,P.y))*(1-.55*ridgeFooting(P.x,P.y));
   if(draggedBody)sp*=.57;
   winterExert(dt,ml>.08,sprint,attempt,powder);sp*=(1+.30*wind)*(S.flags.warmth<=0?.56:1);if(wind<-.25)P.st=Math.max(0,P.st+dt*wind*14*coatStaminaCost());
   P.jumpCD = (P.jumpCD || 0) - dt;
@@ -5217,7 +5217,7 @@ function render() {
     drawWinterBridge(ctx);
   }
   const winterProps=[...(winterFloor(P.x,P.y)?.cutWalls||[]).filter(p=>inView(p.x,p.y,p.radius)),...westRailPanels(vx,vx+vw,vy,vy+vh),...atlasProps.filter(p=>inView(p.x,p.y,Math.max(p.width,p.height)+20)),
-    ...visibleFinds(inView),...raisedScenery.filter(p=>inView(p.x,p.y,p.radius||80) && !(bridgeVisible && p.underDeck))].sort((a,b)=>a.depth-b.depth);
+    ...visibleFinds(inView),...raisedScenery.filter(p=>inView(p.x,p.y,p.radius||80) && !(bridgeVisible && p.underDeck)),...lakeProps(vx,vy,vx+vw,vy+vh)].sort((a,b)=>a.depth-b.depth);
   paintRoundMarks(ctx,inView);
   let winterIndex=0;
   for (const e of vis) {
@@ -5254,7 +5254,7 @@ function render() {
       if(e.towerHeight>0)ctx.translate(...raisedOffset(e.x,e.y,e.towerHeight,false));
       else if(e===P && S.flags.onLookout)ctx.translate(...lookoutOffset(e.y));
       else if(e===P && S.flags.stationDeck)ctx.translate(...bridgeOffset(e.y,false,true));
-      else {const [sx,sy]=winterStairOffset(e);ctx.translate(sx,sink+sy);}
+      else {const [sx,sy]=winterStairOffset(e);ctx.translate(sx,sink+sy-ridgeLift(e.x,e.y));}
       if(e.garrisonIndex!=null && e.lastBaseDuty==='rest' && e.atFlatWork && e.sit && barrackBerth(e.garrisonIndex,S.min)!==2)
         ctx.translate(-14,0);
       drawLitHuman(e);
@@ -6960,7 +6960,7 @@ function updateHumanMotion(e,g,dx,dy,d,dt,tele){
     // short approach can carry snow indoors without an outdoor heel strike.
     if(g.drive<.02 && !e.jumpT && !(e===P && (S.flags.onLookout || S.flags.stationDeck)) &&
        !winterFloor(e.x-dx,e.y-dy) && snowUnderFoot(e.x-dx,e.y-dy)){
-      const depth=forestDepth(e.x-dx,e.y-dy);
+      const depth=snowDepthAt(e.x-dx,e.y-dy);
       for(const side of [-1,1])loadWinterBoot(e,side,depth);
     }
     const spacing=winterStepLength(e,running,speed),half=spacing/bodySize(e)*.5;
@@ -7033,6 +7033,7 @@ function updateHumanMotion(e,g,dx,dy,d,dt,tele){
     g.sole={n,side,x:point.x,y:point.y,ang:e.ang};
     point.a=e.ang+foot[3];
     if(swampAt(point.x,point.y))marshContact(e,point,n);
+    else if(n%2 && lakeReedDensity(point.x,point.y)>.28)play('winterReeds',point.x,point.y,.43);
     if(e===P){
       const surface=surf(point.x,point.y);
       if(!tread)winterContactSound(e,g,surface,running);
@@ -15404,7 +15405,7 @@ function layBootTrail(from,to,people=1,minute=S.min){
     const shift=(p-(people-1)/2)*9;
     for(let i=0,step=0;i<=d;i+=14,step++){
       const side=step%2?1:-1,x=from.x+c*i-s*(shift+side*3.5),y=from.y+s*i+c*(shift+side*3.5);
-      if(snowUnderFoot(x,y))recordTrace({x,y,a,t:minute,type:'boot',side,depth:forestDepth(x,y),scale:1,blood:0});
+      if(snowUnderFoot(x,y))recordTrace({x,y,a,t:minute,type:'boot',side,depth:snowDepthAt(x,y),scale:1,blood:0});
     }
   }
 }
@@ -15412,7 +15413,7 @@ function layWolfTrail(from,to,minute=S.min){
   const d=dE(from,to),a=Math.atan2(to.y-from.y,to.x-from.x),c=Math.cos(a),s=Math.sin(a);
   for(let i=0,step=0;i<=d;i+=9,step++){
     const side=step%2?1:-1,x=from.x+c*i-s*side*2.6,y=from.y+s*i+c*side*2.6;
-    if(snowUnderFoot(x,y))recordTrace({x,y,a,t:minute,type:'wolf',depth:forestDepth(x,y)});
+    if(snowUnderFoot(x,y))recordTrace({x,y,a,t:minute,type:'wolf',depth:snowDepthAt(x,y)});
   }
 }
 // Fresh wolf tracks run out from a pack the hero is nearing, before the pack itself is in sight.
@@ -16019,7 +16020,7 @@ function advanceWildGait(e,oldX,oldY,dt){
     const x=oldX+dx*f+foot.x*c-foot.y*s,y=oldY+dy*f+foot.x*s+foot.y*c;
     gait.plants[i]={x,y};
     if(snowUnderFoot(x,y)){
-      const depth=forestDepth(x,y);
+      const depth=snowDepthAt(x,y);
       recordTrace({x,y,a,t:S.min,type:e.species,depth});
       wildStepSound(e,x,y,depth,gait.fast);
     }
@@ -16292,6 +16293,7 @@ function drawBrokenWinterCrate(g,o){
 function restingPack(g,x,y,heading,leaning,snow){
   const skin=district.images[leaning?'packSlumped':'packFlat'];
   const w=leaning?16:18,h=leaning?12:18*skin.height/skin.width;
+  findCastShadow(g,x,y,w,h,leaning?9:6);
   g.save();g.translate(x,y);g.rotate(heading);
   if(snow){
     // Snow is pressed down beneath the load and catches light on the near rim.
@@ -16304,7 +16306,22 @@ function restingPack(g,x,y,heading,leaning,snow){
     shoreEllipse(g,.3,leaning?.6:1,w*.36,leaning?2:h*.30,'#312a2469',0);
   }
   g.drawImage(skin,-w/2,leaning?3-h:-h/2,w,h);
+  // Мешок осел в снег: низ прикрыт валиком.
+  if(snow && !leaning){g.globalAlpha=.85;snowDrift(g,-.5,h*.43,Math.round(w*.46),2.2,.04,11);}
   g.restore();
+}
+const findSnowFoot=new WeakMap();
+function findOnSnow(f){
+  if(!findSnowFoot.has(f))findSnowFoot.set(f,snowUnderFoot(f.x,f.y));
+  return findSnowFoot.get(f);
+}
+// Тень находки от солнца: мягкое пятно вправо вниз и плотный контакт под ней.
+function findCastShadow(g,x,y,w,h,lift){
+  if(!SHADOWS)return;
+  g.save();g.translate(x-sunX*lift*1.5,y-sunY*lift*.9);g.rotate(Math.atan2(-sunY,-sunX)*.35);g.scale(w*.62,h*.52);
+  const f=g.createRadialGradient(0,0,.25,0,0,1);
+  f.addColorStop(0,'rgba(44,54,66,.42)');f.addColorStop(.7,'rgba(44,54,66,.2)');f.addColorStop(1,'rgba(44,54,66,0)');
+  g.fillStyle=f;g.beginPath();g.arc(0,0,1,0,Math.PI*2);g.fill();g.restore();
 }
 function drawFindPack(g,f){
   const active=heroMove?.o===f && heroMove.find;
@@ -16334,10 +16351,13 @@ function drawWinterFind(f){
     if(!im)return;
     const w=25,h=w*im.height/im.width;
     groundShadow(ctx,f.x,f.y,w*.52,h*.44,0,1.4);
+    findCastShadow(ctx,f.x,f.y,w,h,5);
     if(f.type==='metal' && heroMove?.o===f && heroMove.find?.open>0){
       ctx.save();ctx.translate(f.x,f.y);paintOpenMetal(ctx,heroMove.find,im,w,h);ctx.restore();return;
     }
     ctx.drawImage(im,f.x-w/2,f.y-h/2,w,h);
+    // На снегу низ находки присыпан, она не стоит поверх наста.
+    if(findOnSnow(f)){ctx.save();ctx.globalAlpha=.8;snowDrift(ctx,f.x,f.y+h*.42,Math.round(w*.42),2.2,0,13);ctx.restore();}
     if(f.type==='metal' && heroMove?.o===f && heroMove.find?.grip>0){
       ctx.save();ctx.translate(f.x,f.y);metalClasps(ctx,heroMove.find);ctx.restore();
     }
@@ -17957,7 +17977,7 @@ function forestCover(x,y,backdrop=false){
 // hitting an obstacle or placing the player elsewhere ends a slide.
 const iceMotion=new WeakMap();
 function lakeIceUnderfoot(e=P){
-  return basinRadius(e.x/T,e.y/T,lakeShape)<1 && !winterFloor(e.x,e.y) &&
+  return basinRadius(e.x/T,e.y/T,lakeShape)<1 && !winterFloor(e.x,e.y) && lakeBare(e.x,e.y)>.5 &&
     (e!==P || !S.flags.stationDeck && !S.flags.onLookout) && !stationUnderpass(e) &&
     marshDepth(e.x,e.y)<=.035 && Math.hypot((e.x-iceHole.x)/14,(e.y-iceHole.y)/11)>1;
 }
@@ -18296,26 +18316,6 @@ function thawAtDoor(room,plan){
     g.restore();
   }
 }
-function lakeIceDetail(g,l,t,r,b){
-  const size=220;
-  for(let cy=Math.floor((t-110)/size);cy<=Math.floor((b+110)/size);cy++)
-    for(let cx=Math.floor((l-110)/size);cx<=Math.floor((r+110)/size);cx++){
-      const rand=mulberry32(Math.floor(hash2(cx+414,cy-57)*4294967296));
-      let x=(cx+rand())*size,y=(cy+rand())*size;
-      for(let j=0;j<6;j++){
-        const u=x+(rand()-.5)*22,v=y+(rand()-.5)*12,radius=.6+rand()*1.6;
-        shoreEllipse(g,u+.6,v+.7,radius*1.3,radius,'#6d838b55');
-        shoreEllipse(g,u,v,radius,radius*.74,'#e0e7e5a1');
-      }
-      const angle=rand()*Math.PI*2;
-      for(let j=0;j<5;j++){
-        const a=angle+(rand()-.5)*.9,len=7+rand()*12,xx=x+Math.cos(a)*len,yy=y+Math.sin(a)*len;
-        beam(g,x+.45,y+.6,xx+.45,yy+.6,.9,'#566e803b');
-        beam(g,x,y,xx,yy,.7,'#e4efed8a');x=xx;y=yy;
-      }
-    }
-}
-
 function powderFootwell(g,e,depth){
   const x=e.x,y=e.y+4,rx=7+3*depth,ry=5+2*depth;
   g.save();g.translate(x,y);g.scale(rx,ry);
@@ -18350,13 +18350,17 @@ function interiorDrift(g,x,y,rx,ry,angle,variant){
 }
 // Блёстки наста на солнце. Каждая искра закреплена в мире и вспыхивает при
 // определённом угле взгляда, поэтому на ходу одни гаснут, другие загораются.
-// Только днём, без снегопада и метели, только на нетронутом глубоком снегу.
+// Только днём, без снегопада и метели, только на нетронутом глубоком снегу
+// и на снегу поверх озёрного льда.
 const glintCell=22,glintDepths=new Map();
 function glintDepth(x,y){
   const key=Math.floor(x/4)+','+Math.floor(y/4);
   let depth=glintDepths.get(key);
   if(depth===undefined){
-    depth=forestDepth(x,y);glintDepths.set(key,depth);
+    depth=forestDepth(x,y);
+    // Наст на озере блестит так же, а голый лёд — нет.
+    if(!depth && lakeShoreDepth(x,y)>8)depth=.7*(1-lakeBare(x,y));
+    glintDepths.set(key,depth);
     if(glintDepths.size>4000)glintDepths.delete(glintDepths.keys().next().value);
   }
   return depth;
@@ -19169,7 +19173,8 @@ function recordTrace(mark){
   }
 }
 function snowUnderFoot(x,y){
-  return !winterFloor(x,y) && !swampAt(x,y) && basinRadius(x/T,y/T,lakeShape)>1 && !(y>northFence && y<southFence);
+  if(basinRadius(x/T,y/T,lakeShape)<=1)return !winterFloor(x,y) && lakeBare(x,y)<.5 && Math.hypot((x-iceHole.x)/15,(y-iceHole.y)/12)>1;
+  return !winterFloor(x,y) && !swampAt(x,y) && !(y>northFence && y<southFence);
 }
 function recordHumanFoot(e,x,y,angle,side=1){
   if(e===P && (S.flags.onLookout || S.flags.stationDeck))return;
@@ -19182,7 +19187,7 @@ function recordHumanFoot(e,x,y,angle,side=1){
     if(soles)soles[side<0?'left':'right']=0;
     return;
   }
-  const depth=forestDepth(x,y);
+  const depth=snowDepthAt(x,y);
   loadWinterBoot(e,side,depth);
   const flags=S.flags;
   if(e===P){
@@ -19295,7 +19300,8 @@ function winterSurface(x,y){
   if(r)return pitBoardsAt(x,y,r)||r.hamlet||r===fishingRoom||villageCabins.includes(r)||r.kind==='barracks'||(r.block && x<(r.x+16)*T && (y<(r.y+4.4)*T||y>(r.y+6.75)*T))?'winterBoard':'winterConcrete';
   const depth=marshDepth(x,y);
   if(depth>.035)return depth>.38?'stepWater':'winterSlush';
-  if(basinRadius(x/T,y/T,lakeShape)<1)return 'winterIce';
+  // На озере скользкий и звонкий только голый лёд, по снегу поверх льда шаг глухой.
+  if(basinRadius(x/T,y/T,lakeShape)<1)return lakeBare(x,y)>.5?'winterIce':'winterPacked';
   if(y>northFence && y<southFence || S.flags.stationDeck)return 'winterConcrete';
   return forestDepth(x,y)<.4?'winterPacked':'winterPowder';
 }
@@ -20797,6 +20803,11 @@ function paintRaisedScenery(g,p,mapView){
     const drift=p.wood?p.variant:9;
     snowDrift(g,footX-.8,footY+.9,p.wood?3+drift%6:4,p.wood?1.6+(drift%4)*.4:1.7,-.08,drift);
     if(p.wood)snowDrift(g,footX+vx*d*.92,footY+vy*d*.92+.7,6,1.65,p.vertical?1.28:-.16,15);
+    // Надув вдоль пролёта лежит поверх низа штакетин: забор уходит в снег.
+    for(let i=0,n=Math.max(2,Math.round(p.span/14));i<n;i++){
+      const u=(i+.5)/n*2-1,seed=(p.variant*5+i)%8;
+      snowDrift(g,p.x+vx*d*u,p.y+vy*d*u+.6,Math.round(p.span/n*.75)+2,p.wood?2+seed%2:1.6,p.vertical?Math.PI/2:-.04+.02*seed,40+seed);
+    }
     g.restore();
     const x=p.x-vx*d,y=p.y-vy*d;
     // The actual top-down timber and wire cutouts retain the fence thickness
@@ -21011,7 +21022,20 @@ function paintFenceFooting(g,f,left,right){
     const x=f.x+(vertical?f.w/2:i*step),y=f.y+(vertical?i*step:f.h/2);
     if(x>right+20)break;
     const endX=x+(vertical?0:step),endY=y+(vertical?step:0);
-    if(SHADOWS)beam(g,x,y+.8,endX,endY+.8,3.3,'#54616d40');
+    // Тень пролёта лежит на снегу от солнца, у основания плотнее; у столба вмятина.
+    // Штакетины и жерди отбрасывают полосатую тень, проволочная сетка — редкую.
+    const wood=f.material==='picket',len=wood?15:22,sx=-sunX*len,sy=-sunY*len*.55;
+    const ux=(endX-x)/step,uy=(endY-y)/step;
+    g.fillStyle=SHADOWS?'rgba(66,82,98,.2)':'rgba(66,82,98,.1)';g.beginPath();
+    for(let u=1.5;u<step;u+=wood?5.8:9){
+      const w=wood?2.4+1.2*hash2(Math.round(x+u),Math.round(y)):1,px=x+ux*u,py=y+uy*u,top=wood?.8+.2*hash2(Math.round(px),7):1;
+      g.moveTo(px,py);g.lineTo(px+ux*w,py+uy*w);g.lineTo(px+ux*w+sx*top,py+uy*w+sy*top);g.lineTo(px+sx*top,py+sy*top);
+    }
+    g.fill();
+    g.strokeStyle=SHADOWS?'rgba(66,82,98,.16)':'rgba(66,82,98,.08)';g.lineWidth=1.1;g.beginPath();
+    for(const k of wood?[.27,.67]:[.1,.95]){g.moveTo(x+sx*k,y+sy*k);g.lineTo(endX+sx*k,endY+sy*k);}
+    g.stroke();
+    beam(g,x,y+.6,endX,endY+.6,1.6,'#4e5c6a30');
     shoreEllipse(g,x,y,4.2,2.0,'#74797470',.15);
   }
 }
@@ -21164,6 +21188,21 @@ function paintCutWall(g,p,mapView){
     beam(g,a+u,b+v,c+s,d+t,.85,c>a?'#a29d91':'#514c43');
   }
 }
+// Предмет стоит на земле: у основания мягкая тень от рассеянного света,
+// от солнца падает тень вправо вниз на длину, близкую к высоте предмета.
+function propContactShadow(g,x,y,w,h,height,strength=1){
+  if(SHADOWS){
+    const sx=-sunX*height*.9,sy=-sunY*height*.55;
+    const fade=g.createLinearGradient(x+w/2,y+h/2,x+w/2+sx,y+h/2+sy);
+    fade.addColorStop(0,'rgba(56,68,82,'+(.36*strength)+')');fade.addColorStop(1,'rgba(56,68,82,'+(.06*strength)+')');
+    g.fillStyle=fade;g.beginPath();
+    g.moveTo(x,y);g.lineTo(x+w,y);g.lineTo(x+w+sx,y+sy);g.lineTo(x+w+sx,y+h+sy);g.lineTo(x+sx,y+h+sy);g.lineTo(x,y+h);g.fill();
+  }
+  g.save();g.translate(x+w/2,y+h*.6);g.scale(w*.7,h*.62);
+  const ao=g.createRadialGradient(0,0,.35,0,0,1);
+  ao.addColorStop(0,'rgba(38,44,50,'+(.42*strength)+')');ao.addColorStop(1,'rgba(38,44,50,0)');
+  g.fillStyle=ao;g.beginPath();g.arc(0,0,1,0,Math.PI*2);g.fill();g.restore();
+}
 function paintWinterCrate(g,p,mapView){
   const o=p.item,w=o.w-1,h=o.h-1,x=p.x-w/2,y=p.y-h/2;
   const immersion=marshDepth(p.x,p.y);
@@ -21178,7 +21217,12 @@ function paintWinterCrate(g,p,mapView){
     !(p.x>=248*T && p.x<=272*T && p.y>=465*T && p.y<=473*T));
   const seed=Math.floor(hash2(o.x,o.y)*129);
   if(snowy)packedSnow(g,p.x+1,p.y+2,w*.86,h*.81,.47);
-  if(SHADOWS && !wet)shoreEllipse(g,p.x,p.y+h*.34,w*.57,h*.29,'#322e286e',0);
+  if(wet){
+    // Ящик вмёрз в болотный лёд: по кромке тёмный мокрый ободок.
+    g.save();g.translate(p.x+1.5,p.y+h*.3);g.scale(w*.9,h*.78);
+    const rim=g.createRadialGradient(0,0,.45,0,0,1);rim.addColorStop(0,'rgba(36,40,36,.55)');rim.addColorStop(1,'rgba(36,40,36,0)');
+    g.fillStyle=rim;g.beginPath();g.arc(0,0,1,0,Math.PI*2);g.fill();g.restore();
+  }else propContactShadow(g,x,y,w,h,height);
   function face(ax,ay,bx,by,tint){
     const length=Math.hypot(bx-ax,by-ay);
     g.save();g.transform((bx-ax)/length,(by-ay)/length,-dx/height,-dy/height,ax+dx,ay+dy);
@@ -22086,8 +22130,23 @@ function paintStationGround(g,left,right){
     }
   }
   const doorX=(stationX+29)*T;
-  for(let i=0;i<3;i++)
-    g.drawImage(district.images.stairTread,doorX-35,(stationY+32)*T+i*6,70,6.3);
+  // Три ступени спускаются от дверей: у каждой виден тёмный подступенок,
+  // к краям наметён снег, середина вытоптана, под нижней ступенью тень.
+  const stepY=(stationY+32)*T;
+  g.save();g.globalAlpha=.32;shoreEllipse(g,doorX+3,stepY+19.5,39,4.5,'#3d4650');g.restore();
+  for(let i=0;i<3;i++){
+    const y=stepY+i*6;
+    g.drawImage(district.images.stairTread,doorX-35,y,70,6.3);
+    g.fillStyle='rgba(34,34,32,.5)';g.fillRect(doorX-35,y+4.6,70,1.7);
+    beam(g,doorX-35,y+.4,doorX+35,y+.4,.6,'#c9c3b466');
+    g.save();g.globalAlpha=.85;
+    snowDrift(g,doorX-31+i,y+3,7+i,2.6,.05,21+i);
+    snowDrift(g,doorX+31-i,y+3,7+i,2.6,-.05,25+i);
+    g.restore();
+  }
+  g.save();g.globalAlpha=.8;
+  snowDrift(g,doorX-37,stepY+10,6,10,.1,29);snowDrift(g,doorX+37,stepY+10,6,10,-.1,30);
+  g.restore();
 
   const b=footbridge;
   // The cast shadow starts at each landing, spans the tracks and returns to ground.
@@ -22869,6 +22928,7 @@ function paintThaw(g,l,t,size){
 // Shoreline belts have openings at the channel and occasional sheltered islands.
 function reedDensity(x,y){
   const u=x/T,v=y/T;
+  if(basinRadius(u,v,lakeShape)<1.05)return lakeReedDensity(x,y);
   if(u<55 || u>169 || v<237 || v>355 || !swampAt(x,y))return 0;
   let shore;
   if(v>=296 && inMarshChannel(u,v)){
@@ -22892,25 +22952,29 @@ function visitReeds(l,t,r,b,visit){
       visit(x,y,w,h,flip,angle,variant);
     }
 }
+// Пучок стоит на нижнем ряду своих стеблей: у лежащего пучка он выше края клетки атласа.
 function reedSprite(variant){
   if(reedArt[variant])return reedArt[variant];
   const atlas=district.images.reedClumps,w=atlas.width/2,h=atlas.height/2;
   const stems=winterCanvas(w,h),g=stems.getContext('2d');
   g.drawImage(atlas,(variant%2)*w,Math.floor(variant/2)*h,w,h,0,0,w,h);
+  const alpha=g.getImageData(0,0,w,h).data;let base=h-1;
+  for(;base>0;base--){let n=0;for(let x=0;x<w;x++)if(alpha[(base*w+x)*4+3]>40)n++;if(n>2)break;}
   const shadow=winterCanvas(w,h),sg=shadow.getContext('2d');
   sg.drawImage(stems,0,0);sg.globalCompositeOperation='source-in';
   sg.fillStyle='#35444b';sg.fillRect(0,0,w,h);
-  return reedArt[variant]={stems,shadow};
+  return reedArt[variant]={stems,shadow,base:(base+1)/h};
 }
 function reedStand(g,x,y,w,h,flip,angle,variant){
+  const art=reedSprite(variant);
   g.save();g.translate(x,y);g.scale(flip,1);g.rotate(angle);
-  g.drawImage(reedSprite(variant).stems,-w/2,-h*.94,w,h);g.restore();
+  g.drawImage(art.stems,-w/2,-h*art.base,w,h);g.restore();
 }
 function paintMarshCover(g,l,t,r,b){
   visitReeds(l-48,t-35,r+48,b+60,(x,y,w,h,flip,angle,variant)=>{
     if(SHADOWS){
       g.save();g.translate(x,y);g.transform(flip,0,-.49,-.32,1,1);g.rotate(angle);
-      g.globalAlpha=.32;g.drawImage(reedSprite(variant).shadow,-w/2,-h*.94,w,h);g.restore();
+      const art=reedSprite(variant);g.globalAlpha=.32;g.drawImage(art.shadow,-w/2,-h*art.base,w,h);g.restore();
     }
     reedStand(g,x,y,w,h,flip,angle,variant);
   });
@@ -24087,7 +24151,7 @@ function paintRouteRelief(g,l,t,r,b){
     const variant=Math.floor(hash2(tx,ty)*4);
     if(SHADOWS){
       g.save();g.translate(x,y);g.transform(flip,0,-.43,-.27,1,1);
-      g.globalAlpha=.23;g.drawImage(reedSprite(variant).shadow,-w/2,-h,w,h);g.restore();
+      const art=reedSprite(variant);g.globalAlpha=.23;g.drawImage(art.shadow,-w/2,-h*art.base,w,h);g.restore();
     }
     reedStand(g,x,y,w,h,flip,.09*Math.sin(tx),variant);
     snowDrift(g,x,y-1,8,2,-.12,24);
@@ -24294,6 +24358,8 @@ function drawAtlasProp(g,p,mapView=false){
   if(p.key==='gate'){drawBaseGate(g,p,mapView);return;}
   if(p.westDeck){paintLookout(g,mapView);if(mapView || !S.flags.onLookout)paintLookout(g,mapView,true);return;}
   if(p.wall){paintCutWall(g,p,mapView);return;}
+  if(p.ridgeBlock){drawRidgeBlock(g,p);return;}
+  if(p.lakeReed){drawLakeReed(g,p);return;}
   if(p.item || p.panel){paintRaisedScenery(g,p,mapView);return;}
   const h=p.height;
   const [dx,dy]=winterParallax(p.x,p.y,p.worldHeight,mapView);
@@ -24560,62 +24626,6 @@ function prepareAtlasArt(){
   district.platformSurface=stationPlatformSurface();
 
 }
-// Overlapping pieces of the lake photograph share world-space coordinates across
-// terrain chunks. Staggered centres and soft margins carry the ice grain across joins.
-function lakeIcePatch(index){
-  district.icePatches ||= [];
-  if(district.icePatches[index])return district.icePatches[index];
-  const size=544,c=winterCanvas(size,size),g=c.getContext('2d');
-  const rand=mulberry32(71803+index*941),image=district.ice;
-  const side=420+rand()*140,ox=rand()*(image.width-side),oy=rand()*(image.height-side);
-  g.translate(size/2,size/2);g.rotate((index%4)*Math.PI/2);
-  if(index%2)g.scale(-1,1);
-  g.drawImage(image,ox,oy,side,side,-size/2,-size/2,size,size);
-  g.globalCompositeOperation='destination-in';
-  const fade=g.createRadialGradient(0,0,148,0,0,size/2);
-  fade.addColorStop(0,'white');fade.addColorStop(.43,'rgba(255,255,255,.93)');
-  fade.addColorStop(1,'transparent');g.fillStyle=fade;g.fillRect(-size/2,-size/2,size,size);
-  district.icePatches[index]=c;return c;
-}
-function lakeIceSheets(g,l,t,r,b){
-  const step=294,radius=272;
-  for(let j=Math.floor((t-radius)/step);j<=Math.ceil((b+radius)/step);j++){
-    const stagger=(j&1)*step*.5;
-    for(let i=Math.floor((l-radius-stagger)/step);i<=Math.ceil((r+radius-stagger)/step);i++){
-      const rand=mulberry32(Math.floor(hash2(i+391,j+269)*4294967296));
-      const x=i*step+stagger+(rand()-.5)*56,y=j*step+(rand()-.5)*54;
-      if(x+radius<l || x-radius>r || y+radius<t || y-radius>b)continue;
-      const patch=lakeIcePatch(Math.floor(rand()*24));
-      g.drawImage(patch,Math.round(x)-radius,Math.round(y)-radius);
-    }
-  }
-}
-// A world-aligned coverage mask mixes windblown snow and ice across the bank.
-function paintLakeSurface(g,l,t,r,b){
-  const width=r-l,height=b-t,shoreScale=lakeShape[3]*T;
-  const distance=(1-basinRadius((l+r)/(2*T),(t+b)/(2*T),lakeShape))*shoreScale;
-  const margin=Math.hypot(width,height)*.85+64;
-  if(distance < -margin)return;
-  const tile=winterCanvas(width,height),ice=tile.getContext('2d');
-  ice.translate(-l,-t);ice.fillStyle=ice.createPattern(district.ice,'repeat');ice.fillRect(l,t,width,height);
-  lakeIceSheets(ice,l,t,r,b);
-  lakeIceDetail(ice,l,t,r,b);
-  ice.fillStyle=district.surface.powder;ice.globalAlpha=.14;ice.fillRect(l,t,width,height);ice.globalAlpha=1;
-  if(distance<margin){
-    const step=4,mask=winterCanvas(Math.ceil(width/step)+2,Math.ceil(height/step)+2),m=mask.getContext('2d');
-    const pixels=m.createImageData(mask.width,mask.height);
-    for(let j=0;j<mask.height;j++)for(let i=0;i<mask.width;i++){
-      const x=l+(i-.5)*step,y=t+(j-.5)*step;
-      const depth=(1-basinRadius(x/T,y/T,lakeShape))*shoreScale;
-      const bank=(vnoise(x,y,59)-.48)*42+(vnoise(x-27,y,12)-.5)*21;
-      const powder=(vnoise(x+71,y,6)-.5)*9;
-      pixels.data[(j*mask.width+i)*4+3]=255*clamp(.5+(depth+bank+powder)/27,0,1);
-    }
-    m.putImageData(pixels,0,0);ice.globalCompositeOperation='destination-in';
-    ice.drawImage(mask,l-step,t-step,mask.width*step,mask.height*step);
-  }
-  g.drawImage(tile,l,t);
-}
 function drawAtlasRoutes(g,l,t,r,b){
   g.save();g.fillStyle=g.strokeStyle=district.surface.pack;g.lineJoin=g.lineCap='round';
   for(const j of district.junctions){
@@ -24685,7 +24695,7 @@ function atlasTerrainChunk(cx,cy,pad=0){
     }
   }
   drawForestSnow(g,l,t,r,b,SHADOWS?sg:null);
-  if(near(lakeShape[0],lakeShape[1],185*T))paintLakeSurface(g,l,t,r,b);
+  if(near(lakeShape[0],lakeShape[1],185*T))paintLakeSurface(g,l,t,r,b,SHADOWS?sg:null);
   const marsh=l<169*T && r>55*T && t<355*T && b>237*T;
   if(near(61,95,155))westGround(g);
   if(near(166,347,13*T))pumpYardGround(g);
@@ -24778,6 +24788,685 @@ function atlasMapLabels(g,s,u){
       g.fillStyle='#fff4da';g.fillText(name,left+w/2,top+h/2+.4*u);
       occupied.push({left,top,right:left+w,bottom:top+h});break;
     }
+  }
+}
+
+// Озеро зимой. Ветер сдувает снег полосами вдоль себя, и между наносами
+// открывается тёмный прозрачный лёд с белыми трещинами и пузырями. Через
+// озеро идут длинные трещины (на снегу — мокрые серые полосы) и гряды торосов.
+// У берега снег лежит сплошь, вдоль него — береговая трещина с наледью и
+// камыш. У рыбацкой лунки — старые замёрзшие лунки с ледяной крошкой.
+// Всё привязано к миру и не трогает Math.random: раскладка мира не сдвигается.
+function lakeShoreDepth(x,y){return (1-basinRadius(x/T,y/T,lakeShape))*lakeShape[3]*T;}
+function lakeShorePoint(a,depth){
+  const [cx,cy,rx,ry]=lakeShape,k=(1-depth/(ry*T))*(1+.034*Math.sin(5*a)+.023*Math.cos(8*a));
+  return [(cx+Math.cos(a)*k*rx)*T,(cy+Math.sin(a)*k*ry)*T];
+}
+// Доля голого льда 0..1. Пятна вытянуты по ветру; у берега снег лежит сплошь.
+function lakeBareField(x,y,depth=lakeShoreDepth(x,y)){
+  if(depth<=0)return -1;
+  const along=x*.94-y*.34,across=x*.34+y*.94;
+  const warp=70*vnoise(along*.2,across,330);
+  const shore=clamp(1-depth/(7*T),0,1);
+  const base=.52*vnoise(along*.24,across+warp,210)+.27*vnoise(along*.45+77,across-warp*.5,64)-.34*shore*shore-.6*clamp(1-depth/(2.2*T),0,1);
+  // Далеко от порога мелочь ничего не меняет: сплошной снег без лишнего счёта.
+  if(base<.33)return base;
+  // Рваный край: мелкий шум почти без вытяжки и тонкие языки позёмки.
+  const fine=vnoise(along*.7+5,across,21),grain=vnoise(x*.6+y*.8,y*.6-x*.8,9);
+  const streak=vnoise(along*.09+19,across,5);
+  return base+.15*fine+.06*grain+(streak-.5)*.035;
+}
+// Снег на озере сбит ветром и неглубок: след виден, но нога не тонет.
+function lakeSnowDepth(x,y){
+  if(lakeShoreDepth(x,y)<=0)return 0;
+  return .3*(1-lakeBare(x,y));
+}
+// Глубина снега для следов: на суше по лесному покрову, на озере по наносу.
+function snowDepthAt(x,y){return forestDepth(x,y) || lakeSnowDepth(x,y);}
+const lakeBareCut=n=>{const t=clamp((n-.552)/.026,0,1);return t*t*(3-2*t);};
+function lakeBare(x,y,depth){return lakeBareCut(lakeBareField(x,y,depth));}
+// Толщина и прозрачность льда: чёрный лёд, серый и молочный снежный лёд.
+// Шум в двух повёрнутых решётках: у одиночного шума края пятен идут по осям.
+function lakeNoise(x,y,s,seed){
+  return .5*(vnoise(x*.8+y*.6+seed,y*.8-x*.6,s)+vnoise(x*.28-y*.96,y*.28+x*.96+seed,s*1.13));
+}
+function lakeIceTone(x,y){
+  const deep=clamp(.5+(vnoise(x*.8+y*.6+311,y*.8-x*.6,150)-.5)*1.3+(vnoise(x*.28-y*.96,y*.28+x*.96+53,41)-.5)*.8,0,1);
+  const milk=clamp((lakeNoise(x,y,200,907)-.56)/.14,0,1);
+  return [deep,milk*milk*(3-2*milk)];
+}
+
+// Светлые прожилки из фотографии льда на прозрачном фоне: кладутся поверх
+// тёмного льда обычным наложением, без дорогих режимов смешивания.
+function lakeIceWisps(){
+  if(district.iceWisps)return district.iceWisps;
+  const image=district.ice,c=winterCanvas(image.width,image.height),g=c.getContext('2d');
+  g.drawImage(image,0,0);
+  const px=g.getImageData(0,0,c.width,c.height),d=px.data;
+  let mean=0;for(let i=0;i<d.length;i+=4)mean+=d[i]+d[i+1]+d[i+2];
+  mean/=d.length*.75;
+  for(let i=0;i<d.length;i+=4){
+    const lum=(d[i]+d[i+1]+d[i+2])/3,a=clamp((lum-mean+6)/70,0,1);
+    d[i]=232;d[i+1]=240;d[i+2]=243;d[i+3]=255*Math.min(1,a*a*1.1);
+  }
+  g.putImageData(px,0,0);district.iceWisps=c;return c;
+}
+function lakeCurve(points,rand,rough,depth=5){
+  let line=points.map(([x,y])=>[x*T,y*T]);
+  for(let d=0;d<depth;d++){
+    const next=[line[0]];
+    for(let i=1;i<line.length;i++){
+      const [x,y]=line[i-1],[u,v]=line[i],len=Math.hypot(u-x,v-y);
+      const off=(rand()-.5)*len*rough;
+      next.push([(x+u)/2-(v-y)/len*off,(y+v)/2+(u-x)/len*off],[u,v]);
+    }
+    line=next;
+  }
+  return line;
+}
+function lakeBounds(line,pad){
+  const xs=line.map(p=>p[0]),ys=line.map(p=>p[1]);
+  return {l:Math.min(...xs)-pad,t:Math.min(...ys)-pad,r:Math.max(...xs)+pad,b:Math.max(...ys)+pad};
+}
+const lakeCell=128;
+function lakeFeatures(){
+  if(district.lakeFeatures)return district.lakeFeatures;
+  const rand=mulberry32(560311);
+  // Длинные трещины через всё озеро, от берега до берега.
+  const cracks=[
+    [[176,58],[214,49],[262,57],[300,47],[352,61],[409,55]],
+    [[214,22],[244,46],[262,82],[268,118]],
+    [[322,9],[318,40],[341,79],[356,110]],
+    [[186,86],[232,94],[279,93],[322,106]],
+    [[262,6],[287,25],[331,27],[378,36]],
+    [[352,61],[372,79],[384,84]]
+  ].map(points=>{
+    const line=lakeCurve(points,rand,.34,6);
+    for(const p of line)p.gap=lakeShoreDepth(p[0],p[1])<24 || Math.hypot(p[0]-iceHole.x,p[1]-iceHole.y)<7*T;
+    return {line,seed:points[0][0],...lakeBounds(line,12)};
+  });
+  // Гряды торосов: лёд, поломанный подвижками, с наметённым снегом.
+  const ridges=[
+    [[198,33],[226,51],[240,84],[257,116]],
+    [[304,9],[326,36],[330,63],[349,93],[362,113]],
+    [[226,15],[262,24],[296,22]]
+  ].map((points,index)=>{
+    const line=lakeCurve(points,rand,.3,5),blocks=[],drifts=[];
+    let s=0;
+    for(let i=1;i<line.length;i++){
+      const [x,y]=line[i-1],[u,v]=line[i],len=Math.hypot(u-x,v-y),nx=-(v-y)/len,ny=(u-x)/len;
+      for(let k=0;k<len;k+=6,s+=6){
+        const px=x+(u-x)*k/len,py=y+(v-y)*k/len;
+        const depth=lakeShoreDepth(px,py);if(depth<40)continue;
+        const lift=vnoise(s,index*97,240);if(lift<.3)continue;
+        const width=(10+46*(lift-.3)/.7)*clamp(depth/(5*T),.3,1);
+        if(rand()<.5)drifts.push({x:px+nx*(rand()-.5)*width,y:py+ny*(rand()-.5)*width,rx:width*(.9+rand()*.9),ry:width*.45+4,a:-.35+(rand()-.5)*.5});
+        for(let j=1+(rand()*(1+width/14)|0);j>0;j--){
+          const off=(rand()+rand()+rand()-1.5)*width*.62,size=3+rand()*rand()*width*.55;
+          const cx=px+nx*off,cy=py+ny*off,turn=rand()*Math.PI,shape=[];
+          for(let q=0,m=4+(rand()*2|0);q<m;q++){
+            const a=turn+q*Math.PI*2/m+(rand()-.5)*.8,r=size*(.55+.6*rand());
+            shape.push([cx+Math.cos(a)*r,cy+Math.sin(a)*r*.8]);
+          }
+          const block={ridgeBlock:true,x:cx,y:cy,size,shape,height:size*(.3+.6*rand())*clamp(1.35-Math.abs(off)/width,.2,1),
+            snow:rand()<.7,tone:rand(),tilt:rand()*Math.PI*2};
+          block.depth=Math.max(...shape.map(p=>p[1]));block.radius=size*1.6+block.height;
+          blocks.push(block);
+        }
+      }
+    }
+    blocks.sort((a,b)=>a.y-b.y);
+    return {blocks,drifts,...lakeBounds(line,40)};
+  });
+  // Береговая трещина: лёд поднимается и опускается с уровнем воды, у берега
+  // трещина держится всю зиму, вдоль неё выступает вода и мокнет снег.
+  const shore=[],reeds=[],perimeter=97*T;
+  for(let i=0;i<=1400;i++){
+    const a=i/1400*Math.PI*2,s=a*perimeter;
+    shore.push(lakeShorePoint(a,44+26*vnoise(s,17,230)+5*vnoise(s,5,23)));
+  }
+  const near=(x,y,r)=>Math.hypot(x-iceHole.x,y-iceHole.y)<r || oldBoats.some(([u,v])=>Math.hypot(x-u*T,y-v*T)<4*T);
+  const tidal={line:shore,seeps:[]};
+  for(let i=0;i<shore.length;i+=3){
+    const [x,y]=shore[i];if(near(x,y,8*T)){shore[i].gap=true;continue;}
+    if(vnoise(i*9,31,60)>.62)tidal.seeps.push({x,y,rx:10+rand()*26,ry:5+rand()*8,a:Math.atan2(shore[(i+3)%shore.length][1]-y,shore[(i+3)%shore.length][0]-x),tone:rand()});
+  }
+  // Камыш растёт куртинами на мелководье, у пологих берегов. Куртина вытянута
+  // вдоль берега и состоит из пучков, как на болоте; пучки стоят в мире объёмом.
+  for(let i=0;i<480;i++){
+    const a=i/480*Math.PI*2,s=a*perimeter;
+    if(vnoise(s,401,520)<.56 || rand()<.2)continue;
+    const [x,y]=lakeShorePoint(a+(rand()-.5)*.006,6+rand()*44);
+    if(near(x,y,14*T))continue;
+    const radius=9+rand()*18,[bx,by]=lakeShorePoint(a+.01,30),along=Math.atan2(by-y,bx-x)+Math.PI/2;
+    const ca=Math.cos(along),sa=Math.sin(along),stands=[];
+    for(let k=2+Math.round(radius*radius/40);k>0;k--){
+      const r=Math.sqrt(rand())*radius,o=rand()*Math.PI*2,u=Math.cos(o)*r*1.7,v=Math.sin(o)*r*.6;
+      const w=(15+rand()*15)*(1-.3*r/radius),h=w*(.8+rand()*.45);
+      stands.push({lakeReed:true,x:x+u*ca-v*sa,y:y+u*sa+v*ca,w,h,flip:rand()<.5?-1:1,angle:(rand()-.5)*.3,
+        variant:rand()*4|0,phase:rand()*6.28,bend:0,vel:0,cx:0,t:null});
+    }
+    for(const p of stands){p.depth=p.y;p.radius=p.h+20;}
+    reeds.push({x,y,radius:radius*1.4,along,stands});
+  }
+  // Старые лунки вокруг рабочей: затянуты льдом, вокруг ледяная крошка.
+  const holes=[];
+  for(let i=0;i<40 && holes.length<9;i++){
+    const a=rand()*Math.PI*2,r=(1.4+rand()*5.5)*T,x=iceHole.x+Math.cos(a)*r-1.5*T,y=iceHole.y+Math.sin(a)*r*.7-.8*T;
+    if(lakeShoreDepth(x,y)<20 || Math.hypot(x-iceHole.x,y-iceHole.y)<34 || holes.some(h=>Math.hypot(h.x-x,h.y-y)<26))continue;
+    holes.push({x,y,r:5+rand()*2.2,age:rand(),seed:i});
+  }
+  // Объёмные глыбы и пучки камыша разложены по клеткам мира для отбора в кадр.
+  const cells=new Map();
+  for(const o of [...ridges.flatMap(r=>r.blocks),...reeds.flatMap(r=>r.stands)]){
+    const key=Math.floor(o.x/lakeCell)+','+Math.floor(o.y/lakeCell);
+    if(!cells.has(key))cells.set(key,[]);
+    cells.get(key).push(o);
+  }
+  district.lakeFeatures={cracks,ridges,tidal,reeds,holes,cells};
+  return district.lakeFeatures;
+}
+const lakeInRect=(o,l,t,r,b)=>!(o.r<l || o.l>r || o.b<t || o.t>b);
+function lakeStroke(g,line,width,color,dx=0,dy=0){
+  g.strokeStyle=color;g.lineWidth=width;g.beginPath();
+  let open=false;
+  for(const p of line){
+    if(p.gap){open=false;continue;}
+    if(open)g.lineTo(p[0]+dx,p[1]+dy);else{g.moveTo(p[0]+dx,p[1]+dy);open=true;}
+  }
+  g.stroke();
+}
+// Трещина в снегу видна не везде: местами её замело, местами по ней выступила вода.
+function lakeSeam(g,line,layers,seed,floor=0,l=-Infinity,t=-Infinity,r=Infinity,b=Infinity,dx=0,dy=0){
+  g.save();g.lineCap='butt';
+  let s=0;
+  for(let i=1;i<line.length;i++){
+    const [x,y]=line[i-1],[u,v]=line[i],len=Math.hypot(u-x,v-y);s+=len;
+    if(line[i].gap || line[i-1].gap || Math.max(x,u)<l-10 || Math.min(x,u)>r+10 || Math.max(y,v)<t-10 || Math.min(y,v)>b+10)continue;
+    const show=floor+(1-floor)*clamp((vnoise(s,seed*13,150)-.32)*2.4,0,1);
+    if(show<.02)continue;
+    for(const [w,rgb,a] of layers){
+      g.strokeStyle='rgba('+rgb+','+(a*show)+')';g.lineWidth=w*(.7+.5*show);
+      g.beginPath();g.moveTo(x+dx,y+dy);g.lineTo(u+dx,v+dy);g.stroke();
+    }
+  }
+  g.restore();
+}
+// Мелкие трещины и пузыри во льду — в клетках мира, чтобы не рваться на стыках.
+// Одинаковые штрихи собираются в общие контуры: так кусок печётся быстрее.
+function lakeIceInclusions(g,l,t,r,b){
+  const size=130,P=()=>new Path2D();
+  const halo=[P(),P()],dark=P(),line=[P(),P()],bubbles=[P(),P(),P()],shine=P(),dots=P();
+  const seg=(path,x,y,u,v)=>{path.moveTo(x,y);path.lineTo(u,v);};
+  for(let cy=Math.floor((t-170)/size);cy<=Math.floor((b+170)/size);cy++)
+    for(let cx=Math.floor((l-170)/size);cx<=Math.floor((r+170)/size);cx++){
+      const rand=mulberry32(Math.floor(hash2(cx+414,cy-57)*4294967296));
+      if(rand()<.85){
+        // Трещина — ломаная с ответвлениями; плоскость трещины видна сквозь лёд светлой полосой.
+        let x=(cx+rand())*size,y=(cy+rand())*size,a=rand()*Math.PI*2;
+        const segments=[];
+        for(let n=4+(rand()*12|0);n>0;n--){
+          const len=6+rand()*16,u=x+Math.cos(a)*len,v=y+Math.sin(a)*len;
+          segments.push([x,y,u,v,0]);
+          if(rand()<.3){
+            let bx=u,by=v,ba=a+(rand()<.5?1:-1)*(.6+rand()*.8);
+            for(let m=1+(rand()*3|0);m>0;m--){const L=4+rand()*10,ex=bx+Math.cos(ba)*L,ey=by+Math.sin(ba)*L;segments.push([bx,by,ex,ey,1]);bx=ex;by=ey;ba+=(rand()-.5)*.6;}
+          }
+          x=u;y=v;a+=(rand()-.5)*.75;
+        }
+        for(const [x,y,u,v,thin] of segments){
+          seg(halo[thin],x+1.6,y+1.2,u+1.6,v+1.2);seg(dark,x+.5,y+.6,u+.5,v+.6);seg(line[thin],x,y,u,v);
+        }
+      }
+      // Пузыри газа вмерзают столбиками: белые плоские кружки разной глубины.
+      for(let k=rand()<.55?1:0;k<(rand()<.3?3:1);k++){
+        const x=(cx+rand())*size,y=(cy+rand())*size;
+        for(let n=4+(rand()*16|0);n>0;n--){
+          const u=x+(rand()+rand()-1)*9,v=y+(rand()+rand()-1)*7,rr=.5+rand()*rand()*2.4,depth=rand();
+          const path=bubbles[Math.min(2,depth*3|0)];path.moveTo(u+rr,v);path.ellipse(u,v,rr,rr*.82,0,0,Math.PI*2);
+          if(rr>1.6){shine.moveTo(u+.08*rr,v-.3*rr);shine.ellipse(u-.3*rr,v-.3*rr,rr*.38,rr*.3,0,0,Math.PI*2);}
+        }
+      }
+      // Россыпь мелких пузырьков.
+      for(let n=rand()*30|0;n>0;n--)dots.rect((cx+rand())*size,(cy+rand())*size,.9,.9);
+    }
+  g.save();g.lineCap='round';g.lineJoin='round';
+  g.strokeStyle='rgba(214,232,238,.09)';g.lineWidth=2.6;g.stroke(halo[0]);g.lineWidth=1.6;g.stroke(halo[1]);
+  g.strokeStyle='rgba(24,36,44,.35)';g.lineWidth=.8;g.stroke(dark);
+  g.strokeStyle='rgba(240,248,250,.78)';g.lineWidth=.85;g.stroke(line[0]);
+  g.strokeStyle='rgba(236,246,248,.5)';g.lineWidth=.55;g.stroke(line[1]);
+  for(const [i,path] of bubbles.entries()){g.fillStyle='rgba(232,242,246,'+[.55,.35,.2][i]+')';g.fill(path);}
+  g.fillStyle='rgba(255,255,255,.5)';g.fill(shine);
+  g.fillStyle='rgba(225,238,242,.38)';g.fill(dots);
+  g.restore();
+}
+function drawRidge(g,sun,ridge,l,t,r,b){
+  const shade=sun||g;
+  for(const d of ridge.drifts){
+    if(d.x+d.rx<l || d.x-d.rx>r || d.y+d.rx<t || d.y-d.rx>b)continue;
+    g.save();g.translate(d.x,d.y);g.rotate(d.a);g.scale(d.rx,d.ry);
+    // Сугроб у гряды: бок к солнцу светлее, подветренный в тени.
+    const s=g.createRadialGradient(.25,.45,0,.25,.45,1.05);s.addColorStop(0,'rgba(98,118,138,.16)');s.addColorStop(1,'rgba(98,118,138,0)');
+    g.fillStyle=s;g.fillRect(-1.4,-1.4,2.8,2.8);
+    const f=g.createRadialGradient(-.2,-.3,0,0,0,1);f.addColorStop(0,'rgba(248,250,250,.8)');f.addColorStop(.6,'rgba(238,243,245,.4)');f.addColorStop(1,'rgba(236,241,243,0)');
+    g.fillStyle=f;g.fillRect(-1,-1,2,2);g.restore();
+  }
+  const poly=(c,shape,dx,dy,color)=>{c.fillStyle=color;c.beginPath();for(const [x,y] of shape)c.lineTo(x+dx,y+dy);c.closePath();c.fill();};
+  const sx=-sunX,sy=-sunY,visible=ridge.blocks.filter(o=>o.x+o.size*3>l && o.x-o.size*3<r && o.y+o.size*3>t && o.y-o.size*3<b);
+  // Глыбы вмёрзли в снег: с наветренной стороны их подпирает надув, с подветренной
+  // ветер выдул вдоль основания голубую ямку.
+  for(const o of visible){
+    const r=o.size*1.7+o.height*.6;
+    g.save();g.translate(o.x+sunX*o.size*.35,o.y+sunY*o.size*.35);g.scale(r,r*.62);
+    const f=g.createRadialGradient(0,0,0,0,0,1);f.addColorStop(0,'rgba(250,252,252,.7)');f.addColorStop(.55,'rgba(244,248,249,.35)');f.addColorStop(1,'rgba(240,245,247,0)');
+    g.fillStyle=f;g.beginPath();g.arc(0,0,1,0,Math.PI*2);g.fill();g.restore();
+  }
+  const scoop=(o,k,dx,dy,color)=>{
+    g.fillStyle=color;g.beginPath();
+    for(const [x,y] of o.shape)g.lineTo(o.x+(x-o.x)*k+dx,o.y+(y-o.y)*k+dy);
+    g.closePath();g.fill();
+  };
+  for(const o of visible){
+    scoop(o,1.32,o.size*.12,o.size*.16,'rgba(96,118,136,.1)');
+    scoop(o,1.16,o.size*.07,o.size*.09,'rgba(82,104,122,.16)');
+  }
+  // Тени от глыб на солнце и плотный контакт со снегом.
+  for(const o of visible)poly(shade,o.shape,sx*o.height*1.2,sy*o.height*1.2,sun?'rgba(66,86,104,.34)':'rgba(66,86,104,.14)');
+  for(const o of visible)poly(g,o.shape,1.2,1.8,'rgba(62,80,96,.3)');
+  // Сами глыбы стоят в мире объёмом (drawRidgeBlock), в земле — только тень и вмятина.
+  for(const o of visible)poly(g,o.shape,0,0,'rgba(92,112,126,.22)');
+}
+// Часть многоугольника по одну сторону от прямой через (cx,cy) с нормалью (nx,ny).
+function lakeHalfPlane(shape,cx,cy,nx,ny){
+  const out=[],side=([x,y])=>(x-cx)*nx+(y-cy)*ny;
+  for(let i=0;i<shape.length;i++){
+    const a=shape[i],b=shape[(i+1)%shape.length],sa=side(a),sb=side(b);
+    if(sa>=0)out.push(a);
+    if(sa*sb<0){const k=sa/(sa-sb);out.push([a[0]+(b[0]-a[0])*k,a[1]+(b[1]-a[1])*k]);}
+  }
+  return out;
+}
+function paintLakeSurface(g,l,t,r,b,sun=null){
+  const width=r-l,height=b-t;
+  const reach=Math.hypot(width,height)*.85+96,mid=lakeShoreDepth((l+r)/2,(t+b)/2);
+  if(mid < -reach)return;
+  const put=(image,x,y,w,h,ambient)=>{
+    if(!sun){g.drawImage(image,x,y,w,h);return;}
+    g.save();g.globalAlpha*=ambient;g.drawImage(image,x,y,w,h);g.restore();
+    sun.save();sun.globalAlpha*=1-ambient;sun.drawImage(image,x,y,w,h);sun.restore();
+  };
+  // Поля на сетке 5 px, выровненной по миру, с полем в один отсчёт вокруг куска.
+  const step=5,n=Math.ceil(Math.max(width,height)/step)+3,M=n+2;
+  const ox=Math.floor(l/step)*step-step,oy=Math.floor(t/step)*step-step;
+  const field=new Float32Array(M*M).fill(-1),bare=new Float32Array(M*M),lake=new Float32Array(M*M),land=new Float32Array(M*M),z=new Float32Array(M*M);
+  const ice=new ImageData(n,n);
+  let anyIce=false,anyLake=false,iL=n,iR=-1,jT=n,jB=-1;
+  for(let j=-1;j<=n;j++)for(let i=-1;i<=n;i++){
+    const x=ox+i*step,y=oy+j*step,k=(j+1)*M+i+1,depth=lakeShoreDepth(x,y);
+    if(depth<-60){land[k]=1;continue;}
+    const s=clamp(-depth/34,0,1);land[k]=s*s*(3-2*s);
+    lake[k]=clamp(depth/60,0,1);
+    const open=bare[k]=lakeBareCut(field[k]=lakeBareField(x,y,depth));
+    if(lake[k]>0){anyLake=true;if(open<.99)z[k]=sastrugiHeight(x,y);}
+    if(i<0 || j<0 || i>=n || j>=n || depth<=0 || field[k]<.47)continue;
+    const p=(j*n+i)*4;
+    if(open>0)anyIce=true;
+    iL=Math.min(iL,i);iR=Math.max(iR,i);jT=Math.min(jT,j);jB=Math.max(jB,j);
+    const [deep,milk]=lakeIceTone(x,y);
+    let R=56+46*deep,G=72+48*deep,B=84+48*deep;
+    R+=(122-R)*milk*.55;G+=(132-G)*milk*.55;B+=(138-B)*milk*.55;
+    // Снежная пыль на льду: тонкие полосы по ветру, гуще у краёв наноса.
+    const along=x*.94-y*.34,across=x*.34+y*.94;
+    const dust=clamp((vnoise(along*.12+3,across,9)-.52)*2.4,0,1)*clamp((lakeNoise(x,y,70,41)-.38)*2.2,0,1)*(.2+.45*(1-open));
+    R+=(226-R)*dust;G+=(233-G)*dust;B+=(236-B)*dust;
+    ice.data[p]=R;ice.data[p+1]=G;ice.data[p+2]=B;ice.data[p+3]=255;
+  }
+  if(!anyLake && mid<-reach*.5)return;
+  // Береговой склон и заструги на снегу озера.
+  const relief=new ImageData(n,n);
+  for(let j=0;j<n;j++)for(let i=0;i<n;i++){
+    const k=(j+1)*M+i+1,p=(j*n+i)*4;
+    const bank=-((land[k+1]-land[k-1])*sunX+(land[k+M]-land[k-M])*sunY)*2.6;
+    const w=lake[k]*(1-bare[k]);
+    const crest=w>.01?-((z[k+1]-z[k-1])*sunX+(z[k+M]-z[k-M])*sunY)*1.5*w:0;
+    const lit=clamp(bank,-.32,.3)+clamp(crest,-.12,.18);
+    if(lit>0){relief.data[p]=255;relief.data[p+1]=253;relief.data[p+2]=247;relief.data[p+3]=Math.min(.34,lit)*255;}
+    else{relief.data[p]=104;relief.data[p+1]=124;relief.data[p+2]=146;relief.data[p+3]=Math.min(.3,-lit*.8)*255;}
+  }
+  const cell=winterCanvas(n,n),cg=cell.getContext('2d');
+  cg.putImageData(relief,0,0);put(cell,ox-step/2,oy-step/2,n*step,n*step,.4);
+  const F=lakeFeatures();
+  g.save();g.lineCap=g.lineJoin='round';
+  // Трещины в снегу: по ним выступает вода, снег вдоль них серый и мокрый.
+  for(const c of F.cracks){
+    if(!lakeInRect(c,l,t,r,b))continue;
+    lakeSeam(g,c.line,[[8,'150,158,158',.12],[3.2,'128,140,146',.2],[1,'92,106,116',.36]],c.seed);
+  }
+  g.restore();
+  if(anyIce){
+    // Лёд рисуется только в рамке вокруг открытых пятен куска.
+    const L=l+2*Math.floor(Math.max(0,ox+(iL-1)*step-l)/2),Tp=t+2*Math.floor(Math.max(0,oy+(jT-1)*step-t)/2);
+    const R=Math.min(r,ox+(iR+1)*step),B=Math.min(b,oy+(jB+1)*step),W=Math.ceil(R-L),Hh=Math.ceil(B-Tp);
+    const tile=winterCanvas(W,Hh),ig=tile.getContext('2d');
+    ig.translate(-L,-Tp);
+    cg.putImageData(ice,0,0);ig.drawImage(cell,ox-step/2,oy-step/2,n*step,n*step);
+    // Фактура фотографии льда: светлые прожилки и снежная пыль поверх тёмного.
+    ig.fillStyle=ig.createPattern(lakeIceWisps(),'repeat');ig.fillRect(L,Tp,W,Hh);
+    lakeIceInclusions(ig,L,Tp,R,B);
+    ig.lineCap=ig.lineJoin='round';
+    for(const c of F.cracks){
+      if(!lakeInRect(c,L,Tp,R,B))continue;
+      lakeStroke(ig,c.line,4,'rgba(220,236,240,.12)',2,1.5);
+      lakeStroke(ig,c.line,1.1,'rgba(20,30,38,.4)',.6,.8);
+      lakeStroke(ig,c.line,1.1,'rgba(242,249,250,.85)');
+    }
+    // Маска в 2 px: поле с сетки сглаживается, край ровный, без ступенек.
+    const H=2,mw=Math.ceil(W/H),mh=Math.ceil(Hh/H);
+    const mask=ig.createImageData(mw,mh),alpha=new Float32Array(mw*mh);
+    for(let py=0;py<mh;py++){
+      const v=(Tp+(py+.5)*H-oy)/step+1,j0=clamp(Math.floor(v),0,M-2),dv=clamp(v-j0,0,1);
+      for(let px=0;px<mw;px++){
+        const u=(L+(px+.5)*H-ox)/step+1,i0=clamp(Math.floor(u),0,M-2),du=clamp(u-i0,0,1),q=j0*M+i0;
+        if(field[q]<.45 && field[q+1]<.45 && field[q+M]<.45 && field[q+M+1]<.45)continue;
+        const f=(field[q]*(1-du)+field[q+1]*du)*(1-dv)+(field[q+M]*(1-du)+field[q+M+1]*du)*dv;
+        const a=alpha[py*mw+px]=lakeBareCut(f);mask.data[(py*mw+px)*4+3]=255*a;
+      }
+    }
+    ig.setTransform(1,0,0,1,0,0);
+    const cut=winterCanvas(mw,mh);cut.getContext('2d').putImageData(mask,0,0);
+    ig.globalCompositeOperation='destination-in';ig.drawImage(cut,0,0,mw*H,mh*H);
+    g.drawImage(tile,L,Tp);
+    // Край наноса чуть выше льда: от него на лёд ложится узкая тень.
+    const edge=ig.createImageData(mw,mh),sx=Math.round(sunX*5/H),sy=Math.round(sunY*5/H);
+    for(let py=0;py<mh;py++)for(let px=0;px<mw;px++){
+      const a=alpha[py*mw+px];if(a<=.02)continue;
+      const qx=px+sx,qy=py+sy,b=qx<0||qy<0||qx>=mw||qy>=mh?a:alpha[qy*mw+qx],s=a*(1-b),p=(py*mw+px)*4;
+      if(s<=.01)continue;
+      edge.data[p]=58;edge.data[p+1]=76;edge.data[p+2]=94;edge.data[p+3]=255*Math.min(.36,s*.45);
+    }
+    cut.getContext('2d').putImageData(edge,0,0);put(cut,L,Tp,mw*H,mh*H,.25);
+  }
+  for(const ridge of F.ridges)if(lakeInRect(ridge,l,t,r,b))drawRidge(g,sun,ridge,l,t,r,b);
+  // Береговая трещина и наледь вдоль неё.
+  g.save();g.lineCap=g.lineJoin='round';
+  for(const s of F.tidal.seeps){
+    if(s.x+s.rx<l || s.x-s.rx>r || s.y+s.rx<t || s.y-s.rx>b)continue;
+    g.save();g.translate(s.x,s.y);g.rotate(s.a);g.scale(s.rx,s.ry);
+    const f=g.createRadialGradient(0,0,0,0,0,1);
+    f.addColorStop(0,s.tone<.5?'rgba(132,144,146,.42)':'rgba(146,150,140,.36)');
+    f.addColorStop(.55,'rgba(170,180,182,.22)');f.addColorStop(1,'rgba(190,200,204,0)');
+    g.fillStyle=f;g.fillRect(-1,-1,2,2);g.restore();
+  }
+  lakeSeam(g,F.tidal.line,[[3.6,'120,134,144',.2],[1.1,'80,96,108',.5]],5,.25,l,t,r,b);
+  lakeSeam(g,F.tidal.line,[[.8,'246,249,250',.55]],5,.25,l,t,r,b,-.9,-1.1);
+  g.restore();
+  for(const h of F.holes){
+    if(h.x+30<l || h.x-30>r || h.y+30<t || h.y-30>b)continue;
+    const rand=mulberry32(9071+h.seed);
+    g.save();
+    // Вокруг старой лунки снег утоптан и посерел.
+    g.save();g.translate(h.x,h.y);g.scale(h.r*3.2,h.r*2.5);
+    const tread=g.createRadialGradient(0,0,.2,0,0,1);
+    tread.addColorStop(0,'rgba(128,140,148,.22)');tread.addColorStop(1,'rgba(128,140,148,0)');
+    g.fillStyle=tread;g.beginPath();g.arc(0,0,1,0,Math.PI*2);g.fill();g.restore();
+    // Ледяная крошка из-под бура легла полумесяцем на одну сторону и смёрзлась.
+    const side=rand()*Math.PI*2;
+    for(let n=0;n<70;n++){
+      const a=side+(rand()+rand()+rand()-1.5)*1.5,d=h.r+.6+rand()*rand()*h.r*1.5,s=.35+rand()*rand()*1.7;
+      const v=rand();
+      g.fillStyle=v<.5?'rgba(236,242,244,.85)':v<.85?'rgba(170,186,194,.75)':'rgba(98,114,126,.6)';
+      g.beginPath();g.ellipse(h.x+Math.cos(a)*d,h.y+Math.sin(a)*d*.8,s,s*.75,a,0,Math.PI*2);g.fill();
+    }
+    // Пробка нового льда чуть ниже наста: тёмная кромка, внутри серый лёд под порошей.
+    const f=g.createRadialGradient(h.x-.6,h.y-.8,0,h.x,h.y,h.r);
+    f.addColorStop(0,h.age<.5?'#8495a0':'#a3b2b9');f.addColorStop(.75,'#748893');f.addColorStop(1,'rgba(70,86,98,.7)');
+    // Край пробки неровный: бур рвёт лёд, потом лунку не раз расчищали пешнёй.
+    const rim=[];
+    for(let k=0;k<12;k++){const a=k/12*Math.PI*2,q=h.r*(.88+.2*rand());rim.push([h.x+Math.cos(a)*q,h.y+Math.sin(a)*q*.84]);}
+    g.fillStyle=f;g.beginPath();
+    for(let k=0;k<=12;k++){
+      const [x,y]=rim[k%12],[u,v]=rim[(k+1)%12];
+      if(!k)g.moveTo((x+u)/2,(y+v)/2);else g.quadraticCurveTo(x,y,(x+u)/2,(y+v)/2);
+    }
+    g.closePath();g.fill();
+    g.strokeStyle='rgba(232,238,241,.45)';g.lineWidth=.6;
+    g.beginPath();g.ellipse(h.x,h.y+.3,h.r+.2,h.r*.84+.2,0,.2,Math.PI-.2);g.stroke();
+    g.fillStyle='rgba(232,239,242,'+(.18+.45*h.age)+')';
+    g.beginPath();g.ellipse(h.x+.6,h.y+.4,h.r*.72*h.age,h.r*.5*h.age,.3,0,Math.PI*2);g.fill();
+    g.restore();
+  }
+  // Под камышом наметён снег, на солнце от пучков ложится тень. Стебли стоят в мире.
+  for(const reed of F.reeds){
+    if(reed.x+90<l || reed.x-90>r || reed.y+90<t || reed.y-90>b)continue;
+    g.save();g.translate(reed.x,reed.y+3);g.rotate(reed.along);g.scale(reed.radius*1.3,reed.radius*.55);
+    const f=g.createRadialGradient(0,0,0,0,0,1);f.addColorStop(0,'rgba(246,248,249,.7)');f.addColorStop(1,'rgba(246,248,249,0)');
+    g.fillStyle=f;g.fillRect(-1,-1,2,2);g.restore();
+    for(const p of reed.stands){
+      const art=reedSprite(p.variant);
+      // Снег у стеблей выдут ветром: вокруг пучка неглубокая голубая ямка, тень гуще с подветренной стороны.
+      g.save();g.translate(p.x+p.w*.05,p.y+.6);g.scale(p.w*.42,p.w*.13);
+      const pit=g.createRadialGradient(0,0,0,0,0,1);
+      pit.addColorStop(0,'rgba(78,96,112,.34)');pit.addColorStop(.55,'rgba(96,116,134,.18)');pit.addColorStop(1,'rgba(110,130,148,0)');
+      g.fillStyle=pit;g.beginPath();g.arc(0,0,1,0,Math.PI*2);g.fill();g.restore();
+      if(SHADOWS){
+        g.save();g.translate(p.x,p.y);g.transform(p.flip,0,-.49,-.32,1,1);g.rotate(p.angle);
+        g.globalAlpha=.4;g.drawImage(art.shadow,-p.w/2,-p.h*art.base,p.w,p.h);g.restore();
+      }
+    }
+  }
+}
+// Стебли на озере уходят в снег: у самого снега они гуще и темнее, ниже скрыты под ним.
+function lakeReedSprite(variant){
+  const cache=district.lakeReedArt||(district.lakeReedArt=[]);
+  if(cache[variant])return cache[variant];
+  const art=reedSprite(variant),w=art.stems.width,h=art.stems.height,c=winterCanvas(w,h),g=c.getContext('2d');
+  const y=art.base*h;
+  g.drawImage(art.stems,0,0);g.globalCompositeOperation='source-atop';
+  const dark=g.createLinearGradient(0,y-h*.3,0,y);
+  dark.addColorStop(0,'rgba(58,48,34,0)');dark.addColorStop(1,'rgba(58,48,34,.55)');
+  g.fillStyle=dark;g.fillRect(0,0,w,h);
+  g.globalCompositeOperation='destination-out';
+  const fade=g.createLinearGradient(0,y-h*.07,0,y);
+  fade.addColorStop(0,'rgba(0,0,0,0)');fade.addColorStop(1,'rgba(0,0,0,1)');
+  g.fillStyle=fade;g.fillRect(0,0,w,h);
+  return cache[variant]={stems:c,base:art.base};
+}
+// Объёмные глыбы и камыш в кадре: идут в общий список глубины вместе с людьми.
+let lakeWalkers=[];
+function lakeProps(l,t,r,b){
+  if(r<(lakeShape[0]-lakeShape[2]-4)*T || l>(lakeShape[0]+lakeShape[2]+4)*T ||
+     b<(lakeShape[1]-lakeShape[3]-4)*T || t>(lakeShape[1]+lakeShape[3]+4)*T)return [];
+  const F=lakeFeatures(),out=[];
+  for(let j=Math.floor((t-64)/lakeCell);j<=Math.floor((b+64)/lakeCell);j++)
+    for(let i=Math.floor((l-64)/lakeCell);i<=Math.floor((r+64)/lakeCell);i++){
+      const list=F.cells.get(i+','+j);
+      if(list)for(const o of list)if(o.x+o.radius>l && o.x-o.radius<r && o.y+o.radius>t && o.y-o.radius*.3<b)out.push(o);
+    }
+  if(out.length)lakeWalkers=ents.filter(e=>e.alive && !e.towerHeight && e.x>l-60 && e.x<r+60 && e.y>t-60 && e.y<b+60);
+  // Глыба под ногами рисуется раньше человека: он стоит на ней, а не за ней.
+  for(const o of out)if(o.ridgeBlock){
+    o.depth=o.base??=o.depth;
+    for(const e of lakeWalkers)if(Math.hypot(e.x-o.x,e.y-o.y)<o.size*1.05)o.depth=Math.min(o.depth,winterActorDepth(e)-.5);
+  }
+  return out;
+}
+function lakeNear(x,y,pad){
+  const F=lakeFeatures(),out=[];
+  for(let j=Math.floor((y-pad)/lakeCell);j<=Math.floor((y+pad)/lakeCell);j++)
+    for(let i=Math.floor((x-pad)/lakeCell);i<=Math.floor((x+pad)/lakeCell);i++){
+      const list=F.cells.get(i+','+j);if(list)out.push(...list);
+    }
+  return out;
+}
+// Густота камыша под ногами: от неё рука раздвигает стебли и шаг медленнее.
+function lakeReedDensity(x,y){
+  if(basinRadius(x/T,y/T,lakeShape)>1.05)return 0;
+  let d=0;
+  for(const p of lakeNear(x,y,40))if(p.lakeReed)d=Math.max(d,groundEase((p.w*.6+4-Math.hypot(x-p.x,(y-p.y)*1.6))/10));
+  return d;
+}
+// На гряде торосов герой перелезает через глыбы: шаг медленнее, тело выше.
+function ridgeFooting(x,y){return ridgeContact(x,y)[0];}
+function ridgeLift(x,y){return ridgeContact(x,y)[1];}
+function ridgeContact(x,y){
+  if(basinRadius(x/T,y/T,lakeShape)>1)return [0,0];
+  let f=0,lift=0;
+  for(const o of lakeNear(x,y,48))if(o.ridgeBlock){
+    const d=Math.hypot(x-o.x,y-o.y),k=groundEase((o.size*1.05-d)/(o.size*.5+2));
+    // Между глыбами тоже битый лёд: медленно на всей ширине гряды.
+    f=Math.max(f,groundEase((o.size*1.4+8-d)/(o.size*.6+6))*clamp(o.height/12,0,1));lift=Math.max(lift,k*o.height*winterTilt);
+  }
+  return [f,lift];
+}
+// Мелкое зерно снега и льда: одна плитка на всё озеро, без случайных бросков.
+function lakeGrain(){
+  if(district.lakeGrain)return district.lakeGrain;
+  const c=winterCanvas(64,64),g=c.getContext('2d'),px=g.createImageData(64,64),d=px.data;
+  for(let i=0;i<64*64;i++){
+    const x=i%64,y=i/64|0,n=hash2(x*3+1,y*7+5),m=hash2(x>>2,y>>2);
+    const v=n<.5?40:255;d[i*4]=d[i*4+1]=v;d[i*4+2]=v+(v<128?14:0);d[i*4+3]=Math.round(Math.abs(n-.5)*90+m*30);
+  }
+  g.putImageData(px,0,0);return district.lakeGrain=c;
+}
+function lakeGrainPattern(g){return g.createPattern(lakeGrain(),'repeat');}
+function lakeWispsTile(){
+  if(district.lakeWispsTile)return district.lakeWispsTile;
+  const src=lakeIceWisps(),w=Math.round(src.width*.22),h=Math.round(src.height*.22);
+  const c=winterCanvas(w,h);c.getContext('2d').drawImage(src,0,0,w,h);
+  return district.lakeWispsTile=c;
+}
+function drawRidgeBlockPlain(g,o){
+  const [dx,dy]=raisedOffset(o.x,o.y,o.height*.6);
+  g.fillStyle=o.snow?'#c9d4da':'#7d97a2';g.beginPath();
+  for(const [x,y] of o.shape)g.lineTo(x+dx,y+dy);
+  g.closePath();g.fill();
+}
+// Верхи всех льдин лежат на нескольких общих листах: сотни отдельных полотен
+// браузер держит дорого и время от времени перекладывает.
+function ridgeAtlasSlot(w,h){
+  const size=2048,pad=2;
+  let A=district.ridgeAtlas;
+  if(A && A.x+w+pad>size){A.x=0;A.y+=A.row+pad;A.row=0;}
+  if(!A || A.y+h+pad>size){A=district.ridgeAtlas={page:winterCanvas(size,size),x:0,y:0,row:0};}
+  const slot={page:A.page,x:A.x,y:A.y};
+  A.x+=w+pad;A.row=Math.max(A.row,h);
+  return slot;
+}
+// Льдина торосов — наклонная плита: один край лежит в снегу, другой поднят.
+// Верх рисуется один раз в своё полотно и кладётся на плиту одним наклоном.
+function ridgeBlockArt(o){
+  if(o.art)return o.art;
+  const mix=(a,b,k,al=1)=>'rgba('+a.map((v,i)=>Math.round(v+(b[i]-v)*clamp(k,0,1))).join(',')+','+al+')';
+  // Ломаный край: на каждой стороне излом, как у расколотого льда.
+  const pts=[],n0=o.shape.length;
+  for(let i=0;i<n0;i++){
+    const a=o.shape[i],b=o.shape[(i+1)%n0];pts.push(a);
+    const h=hash2(Math.round(a[0]*13),Math.round(a[1]*13)),u=.3+.4*h,ex=b[0]-a[0],ey=b[1]-a[1];
+    const j=(hash2(Math.round(b[0]*11),Math.round(a[1]*17))-.5)*.28;
+    pts.push([a[0]+ex*u-ey*j,a[1]+ey*u+ex*j]);
+  }
+  const tx=Math.cos(o.tilt),ty=Math.sin(o.tilt),proj=pts.map(([x,y])=>x*tx+y*ty);
+  const lo=Math.min(...proj),span=Math.max(1,Math.max(...proj)-lo);
+  const rise=.8/span,Ax=tx*rise,Ay=ty*rise,C=.2-lo*rise,k=([x,y])=>Ax*x+Ay*y+C;
+  // Свет на верхе: плита смотрит от поднятого края.
+  const slope=Math.min(1,o.height*.9/span),face=-(tx*sunX+ty*sunY)*slope;
+  const light=clamp(.62+.42*face,.25,1);
+  const faces=[];
+  for(let i=0;i<pts.length;i++){
+    const a=pts[i],b=pts[(i+1)%pts.length],ex=b[0]-a[0],ey=b[1]-a[1],len=Math.hypot(ex,ey)||1,nx=ey/len,ny=-ex/len;
+    const lit=clamp(.45+.55*(nx*sunX+ny*sunY),0,1),ka=k(a),kb=k(b);
+    // Скол льда: в толще зеленовато-бирюзовый, у верхней кромки светлее и прозрачнее.
+    faces.push({a,b,nx,ny,ka,kb,color:mix([56,88,100],[140,178,186],lit),rim:mix([164,200,208],[226,242,245],lit,.6),
+      snowA:.3+.3*hash2(Math.round(a[0]*7),Math.round(a[1]*7)),snowB:.3+.3*hash2(Math.round(b[0]*7),Math.round(b[1]*7))});
+  }
+  // Верх плиты в своём полотне, втрое мельче пикселя мира.
+  const R=3,xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
+  const bx=Math.floor(Math.min(...xs))-1,by=Math.floor(Math.min(...ys))-1,bw=Math.ceil(Math.max(...xs))+1-bx,bh=Math.ceil(Math.max(...ys))+1-by;
+  const slot=ridgeAtlasSlot(bw*R,bh*R),g=slot.page.getContext('2d');
+  g.save();g.beginPath();g.rect(slot.x,slot.y,bw*R,bh*R);g.clip();
+  g.translate(slot.x,slot.y);g.scale(R,R);g.translate(-bx,-by);
+  const path=list=>{g.beginPath();for(const [x,y] of list)g.lineTo(x,y);g.closePath();};
+  path(pts);g.save();g.clip();
+  // Голый лёд: тёмный, с белыми пузырями и трещинками со снимка льда.
+  g.fillStyle=mix([58,86,98],[150,178,188],light);g.fillRect(bx,by,bw,bh);
+  // Узор льда берётся с маленькой плитки: большой снимок в каждое полотно не копируется.
+  const tile=lakeWispsTile(),ox=(o.x*3.1|0)%tile.width,oy=(o.y*2.7|0)%tile.height;
+  g.save();g.globalAlpha=.75;g.translate(-ox,-oy);g.fillStyle=g.createPattern(tile,'repeat');g.fillRect(bx+ox,by+oy,bw,bh);g.restore();
+  // Поднятый край плиты отражает небо и светлее, нижний уходит в тень.
+  const glow=g.createLinearGradient(o.x-tx*o.size,o.y-ty*o.size,o.x+tx*o.size,o.y+ty*o.size);
+  glow.addColorStop(0,'rgba(20,40,50,.25)');glow.addColorStop(1,'rgba(214,232,238,.22)');
+  g.fillStyle=glow;g.fillRect(bx,by,bw,bh);
+  if(o.snow){
+    // Снег лёг на плиту шапкой, у края остаётся полоска голого льда.
+    // Надув смещён к наветренному краю: там снег доходит до кромки, с другой стороны лёд открыт.
+    const cx=o.x-tx*o.size*.25,cy=o.y-ty*o.size*.25;
+    const cap=pts.map(([x,y],i)=>{const q=.78+.34*hash2(i*31+Math.round(o.x),Math.round(o.y)+i);return [cx+(x-cx)*q,cy+(y-cy)*q];});
+    path(cap);g.fillStyle=mix([150,168,180],[246,249,250],light);g.fill();
+    g.save();g.clip();g.globalAlpha=.35;g.fillStyle=lakeGrainPattern(g);g.fillRect(bx,by,bw,bh);g.restore();
+  }else{
+    g.globalAlpha=.22;g.fillStyle=lakeGrainPattern(g);g.fillRect(bx,by,bw,bh);g.globalAlpha=1;
+  }
+  // Кромки: к солнцу блестит тонкий свет, с теневой стороны тёмный скол.
+  g.lineWidth=.7;
+  for(const f of faces){
+    const sun=f.nx*sunX+f.ny*sunY;
+    g.strokeStyle=sun>0?'rgba(250,253,253,'+(.15+.3*sun)+')':'rgba(24,44,54,'+(.1-.2*sun)+')';
+    g.beginPath();g.moveTo(...f.a);g.lineTo(...f.b);g.stroke();
+  }
+  g.restore();g.restore();
+  return o.art={faces,page:slot.page,sx:slot.x,sy:slot.y,sw:bw*R,sh:bh*R,bx,by,bw,bh,Ax,Ay,C};
+}
+// За кадр готовится лишь несколько новых льдин, остальные ждут следующего кадра
+// в простом виде: так вход в гряду не даёт рывка.
+let ridgeArtFrame=-1,ridgeArtBudget=0;
+function drawRidgeBlock(g,o){
+  if(!o.art){
+    if(ridgeArtFrame!==environmentTime){ridgeArtFrame=environmentTime;ridgeArtBudget=6;}
+    if(ridgeArtBudget<=0){drawRidgeBlockPlain(g,o);return;}
+    ridgeArtBudget--;
+  }
+  const [dx,dy]=raisedOffset(o.x,o.y,o.height),art=ridgeBlockArt(o);
+  // Сколы, обращённые к камере; низ скола занесён снегом.
+  for(const f of art.faces){
+    if(-f.nx*dx-f.ny*dy<=0 || f.ka+f.kb<.05)continue;
+    const [ax,ay]=f.a,[bx,by]=f.b,ux=ax+dx*f.ka,uy=ay+dy*f.ka,vx=bx+dx*f.kb,vy=by+dy*f.kb;
+    g.fillStyle=f.color;g.beginPath();g.moveTo(ax,ay);g.lineTo(bx,by);g.lineTo(vx,vy);g.lineTo(ux,uy);g.fill();
+    g.fillStyle=f.rim;g.beginPath();g.moveTo(ux,uy);g.lineTo(vx,vy);
+    g.lineTo(bx+dx*f.kb*.72,by+dy*f.kb*.72);g.lineTo(ax+dx*f.ka*.72,ay+dy*f.ka*.72);g.fill();
+    g.fillStyle='rgba(236,242,245,.92)';g.beginPath();g.moveTo(ax,ay);g.lineTo(bx,by);
+    g.lineTo(bx+dx*f.kb*f.snowB,by+dy*f.kb*f.snowB);g.lineTo(ax+dx*f.ka*f.snowA,ay+dy*f.ka*f.snowA);g.fill();
+  }
+  // Верх плиты: точка p поднимается на k(p) высоты, это один аффинный наклон.
+  g.save();
+  g.transform(1+dx*art.Ax,dy*art.Ax,dx*art.Ay,1+dy*art.Ay,dx*art.C,dy*art.C);
+  g.drawImage(art.page,art.sx,art.sy,art.sw,art.sh,art.bx,art.by,art.bw,art.bh);
+  g.restore();
+}
+// Пучок камыша качается на ветру. Идущий человек раздвигает стебли в стороны,
+// после него они пружинят обратно.
+function drawLakeReed(g,p){
+  const now=environmentTime,dt=p.t==null?0:clamp(now-p.t,0,.1);p.t=now;
+  const [wx]=hearthWind(),storm=stormStrength(S.flags.blizzard);
+  const sway=clamp(.07*wx,-.25,.25)+(.05+.1*storm)*Math.sin(now*1.6+p.phase)+.025*Math.sin(now*4.3+p.phase*2.3);
+  let push=0,cx=p.cx;
+  for(const e of lakeWalkers){
+    const dx=p.x-e.x,dy=p.y-e.y;
+    if(Math.abs(dy)>20 || Math.abs(dx)>p.w*.6+16)continue;
+    const m=groundEase((p.w*.6+14-Math.abs(dx))/14)*groundEase((20-Math.abs(dy))/9);
+    if(m>push){push=m;cx=e.x;}
+  }
+  if(push>.02)p.cx=cx;
+  p.vel+=((push-p.bend)*120-p.vel*11)*dt;p.bend=clamp(p.bend+p.vel*dt,-.3,1.3);
+  const {stems:art,base}=lakeReedSprite(p.variant);
+  const draw=shear=>{
+    g.save();g.translate(p.x,p.y);g.transform(1,0,-shear,1,0,0);g.scale(p.flip,1);g.rotate(p.angle);
+    g.drawImage(art,-p.w/2,-p.h*base,p.w,p.h);g.restore();
+  };
+  if(Math.abs(p.bend)<.03)draw(sway);
+  else for(const side of [-1,1]){
+    // Стебли расходятся по обе стороны от человека.
+    g.save();g.beginPath();g.rect(side<0?p.cx-120:p.cx,p.y-120,120,140);g.clip();
+    draw(sway+side*.8*p.bend);g.restore();
   }
 }
 
