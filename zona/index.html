@@ -4965,7 +4965,9 @@ function eaveWindow(h,lift){
   const [,ry]=residencePoint(h.x*T,h.y*T,lift);
   // Fade in over part of the overhang: low cottage eaves are only a step deep.
   const ramp=clamp((h.y*T-ry)*.9,22,34);
-  return {size:h.storeys>1?200:128,fade:clamp((P.y+16-ry)/ramp,0,1)};
+  // Behind a block of flats a window would read as a hole in the roof: the hero
+  // shows through the whole roof as a translucent figure instead.
+  return {size:h.storeys>1?0:128,fade:clamp((P.y+16-ry)/ramp,0,1),ghost:h.storeys>1};
 }
 function captureEave(h){
   const w=h.w*T,d=h.h*T;
@@ -4976,8 +4978,10 @@ function captureEave(h){
   // Behind a tall block the projected roof covers a whole strip of yard. Open
   // a wide, soft window there so the ground reads under the actor, and fade
   // it in with the depth under the eave instead of cutting the roof away.
-  const {size,fade}=eaveWindow(h,lift);
+  const {size,fade,ghost}=eaveWindow(h,lift);
   if(!fade)return false;
+  eaveView.ghost=!!ghost;eaveView.fade=fade;
+  if(ghost)return true;
   const m=ctx.getTransform(),left=P.x-size/2,top=P.y-size/2;
   eaveCtx.clearRect(0,0,256,256);
   eaveCtx.drawImage(ctx.canvas,m.a*left+m.e,m.d*top+m.f,size*m.a,size*m.d,0,0,256,256);
@@ -4986,6 +4990,28 @@ function captureEave(h){
   eaveCtx.globalCompositeOperation='source-over';
   eaveView.size=size;eaveView.fade=fade;
   return true;
+}
+const ghostC=document.createElement('canvas'),ghostCtx=ghostC.getContext('2d');
+const ghostRim=document.createElement('canvas'),ghostRimCtx=ghostRim.getContext('2d');
+function drawRoofGhost(alpha){
+  const g=ghostCtx,density=clamp(Math.ceil(Z*DPR),2,6),size=96*density;
+  if(ghostC.width!==size){ghostC.width=ghostC.height=ghostRim.width=ghostRim.height=size;}
+  g.setTransform(density,0,0,density,48*density,48*density);g.clearRect(-48,-48,96,96);
+  g.save();g.translate(-P.x,-P.y);drawHuman(P,g);g.restore();
+  // A pale rim keeps the figure readable on dark slate; the body itself is muted,
+  // as if seen through the roof.
+  const r=ghostRimCtx;r.globalCompositeOperation='copy';r.drawImage(ghostC,0,0);
+  r.globalCompositeOperation='source-in';r.fillStyle='#dfe8ee';r.fillRect(0,0,size,size);
+  g.save();g.setTransform(1,0,0,1,0,0);g.globalCompositeOperation='source-atop';g.fillStyle='rgba(150,166,180,.35)';g.fillRect(0,0,size,size);g.restore();
+  ctx.save();ctx.globalAlpha=alpha*.85;
+  for(const [dx,dy] of [[-1,0],[1,0],[0,-1],[0,1]])ctx.drawImage(ghostRim,P.x-48+dx*1.2,P.y-48+dy*1.2,96,96);
+  ctx.globalAlpha=alpha;ctx.drawImage(ghostC,P.x-48,P.y-48,96,96);ctx.restore();
+}
+// The window under a low eave, or the figure behind a tall block, over the roof.
+function showUnderEave(){
+  if(eaveView.ghost){drawRoofGhost(eaveView.fade*.8);return;}
+  const eave=eaveView.size;
+  ctx.globalAlpha=eaveView.fade;ctx.drawImage(eaveView,P.x-eave/2,P.y-eave/2,eave,eave);
 }
 function roofHidden(h) {
   const px = P.x / T, py = P.y / T;
@@ -5287,18 +5313,13 @@ function render() {
     const underEave=captureEave(h);
     if (perspective && ART) drawRaisedHouse(h, i);
     else drawHouseRoof(ctx, h, i, 1);
-    const eave=eaveView.size;
-    if(underEave){
-      ctx.globalAlpha=eaveView.fade;ctx.drawImage(eaveView,P.x-eave/2,P.y-eave/2,eave,eave);
-    }
+    if(underEave)showUnderEave();
     if(perspective)for(const p of h.passages||[]){
       if(p.kind==='gap' || (cam.x-p.x)*p.nx+(cam.y+residenceTilt-p.y)*p.ny<=0)continue;
       ctx.globalAlpha=h.a;paintLitDoorway(ctx,p,false);paintOpenLeaf(ctx,{passage:p});
       ctx.globalAlpha=1;doorwayActors(p);
       // Restore the foreground actor only on the approach side of the door.
-      if(underEave && distanceToThreshold(p,P)>0 && Math.abs(alongThreshold(p,P))<p.width/2+36){
-        ctx.globalAlpha=eaveView.fade;ctx.drawImage(eaveView,P.x-eave/2,P.y-eave/2,eave,eave);
-      }
+      if(underEave && distanceToThreshold(p,P)>0 && Math.abs(alongThreshold(p,P))<p.width/2+36)showUnderEave();
     }
     ctx.globalAlpha = 1;
   });
@@ -11195,24 +11216,31 @@ function winterSkySnow(level,wx,wy,snow=null,opacity=1){
   }
   ctx.restore();
 }
+// At night the same snow carries no daylight: the bank and the wisps go dark and
+// only flakes near a light still show. The wisps are one seamless pattern, so no
+// tile edges cross the screen.
 function drawBlowingSnow(s,power,opacity=1){
   const [wx,wy]=windVectors[s.dir],t=environmentTime,fade=opacity*(s.stage==='calm'?power:1);
+  const night=clamp(darkness()/.8,0,1);
   ctx.save();
   // The bank arrives from upwind. Long, travelling bands cross towards the lee.
   ctx.translate(VW/2,VH/2);ctx.rotate(Math.atan2(wy,wx));
   const w=wx?VW:VH,h=wx?VH:VW,left=-w/2,top=-h/2;
-  const sky=ctx.createLinearGradient(left,0,w/2,0);
-  sky.addColorStop(0,'#647784');sky.addColorStop(.38,'#a7b6c0');sky.addColorStop(1,'#d4dde000');
+  const sky=ctx.createLinearGradient(left,0,w/2,0),mix=(a,b)=>'#'+a.map((v,i)=>Math.round(lerp(v,b[i],night)).toString(16).padStart(2,'0')).join('');
+  sky.addColorStop(0,mix([100,119,132],[22,28,35]));sky.addColorStop(.38,mix([167,182,192],[38,47,56]));
+  sky.addColorStop(1,mix([212,221,224],[52,62,70])+'00');
   ctx.globalAlpha=fade*(.22+.61*power);ctx.fillStyle=sky;ctx.fillRect(left,top,w,h);
-  const tex=stormMaterials().fog;
+  const art=stormMaterials(),pattern=art.fogPattern||=ctx.createPattern(art.fog,'repeat');
   for(let i=0;i<2;i++){
-    const width=w*(.7+i*.28),height=h*(.53+i*.2),offset=(t*(55+i*37))%width;
-    ctx.globalAlpha=fade*(.23+.6*power)*(i?.74:1);
-    for(let x=left+offset-width;x<w/2;x+=width)for(let y=top-height*i*.35;y<h/2;y+=height)
-      ctx.drawImage(tex,x,y,width+.6,height+.6);
+    const width=w*(.7+i*.28),height=h*(.53+i*.2),ox=left+(t*(55+i*37))%width,oy=top-height*i*.35;
+    const sx=width/art.fog.width,sy=height/art.fog.height;
+    ctx.save();ctx.translate(ox,oy);ctx.scale(sx,sy);
+    ctx.globalAlpha=fade*(.23+.6*power)*(i?.74:1)*(1-.8*night);
+    ctx.fillStyle=pattern;ctx.fillRect((left-ox)/sx,(top-oy)/sy,w/sx,h/sy);
+    ctx.restore();
   }
   ctx.restore();
-  winterSkySnow(power,wx,wy,null,opacity);
+  winterSkySnow(power,wx,wy,null,opacity*(1-.45*night));
 }
 function stormGlass(cover){
   const {ice,rim}=stormMaterials();ctx.save();
@@ -20207,7 +20235,8 @@ function drawResidenceFace(h,side){
   ctx.restore();
 }
 // The roof keeps its full eave. An actor behind the building shows through it
-// in a soft window (captureEave in g4.js); nothing is cut from the roof.
+// in a soft window, or behind a block of flats as a translucent figure
+// (captureEave, showUnderEave in g4.js); nothing is cut from the roof.
 let flueSmoke;
 function chimneyPuff(){
   if(!flueSmoke){
