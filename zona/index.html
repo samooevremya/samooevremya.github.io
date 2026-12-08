@@ -17444,8 +17444,8 @@ function placeAbandonedCupboard(o){
   }
 }
 
-// The two east window bays are shared by all floors. A bulkhead light
-// between the bays is powered only in the inhabited building.
+// The two east window bays are shared by all floors. Between the bays hangs a
+// kerosene lantern, lit only in the inhabited building: the settlement has no power.
 function landingLamp(r){return [(r.x+20.86)*T,(r.y+4.35)*T];}
 function landingNight(){return clamp(darkness()/.65,0,1);}
 let litBulkhead;
@@ -17463,15 +17463,30 @@ function paintBulkhead(g,x,y,w,h,lit){
   }
   g.save();g.globalAlpha*=lit;g.drawImage(litBulkhead,x-w/2,y-h/2,w,h);g.restore();
 }
+// Керосиновая «летучая мышь» на крюке: свет тусклый, тёплый и слегка дрожит.
+function lanternFlicker(seed){
+  const t=environmentTime;
+  return .9+.07*Math.sin(t*6.1+seed)+.03*Math.sin(t*17.3+seed*2);
+}
+function paintKeroseneLamp(g,x,y,w,lit){
+  const h=w*125/98,top=y-h/2;
+  g.fillStyle='#3d3a33';g.fillRect(x-.35,top-w*.32,.7,w*.36);
+  g.drawImage(district.images.wickLantern,x-w/2,top,w,h);
+  if(!lit)return;
+  const fx=x-w*.04,fy=top+h*.58,glow=g.createRadialGradient(fx,fy,0,fx,fy,w*.62);
+  glow.addColorStop(0,'rgba(255,196,110,.85)');glow.addColorStop(.45,'rgba(240,150,70,.32)');glow.addColorStop(1,'rgba(240,150,70,0)');
+  g.save();g.globalCompositeOperation='lighter';g.globalAlpha*=lit*lanternFlicker(x);
+  g.fillStyle=glow;g.fillRect(fx-w,fy-w,w*2,w*2);g.restore();
+}
 function paintLandingLamp(g,r){
-  if(!r.abandoned)paintBulkhead(g,...landingLamp(r),7.4,14.4,landingNight());
+  if(!r.abandoned)paintKeroseneLamp(g,...landingLamp(r),9,landingNight());
 }
 function lightLanding(g,r,tint){
   const lit=landingNight();
   if(!lit || !r?.block || r.abandoned)return;
   const [x,y]=landingLamp(r);
   const hall=b=>{b.rect((r.x+16.34)*T,(r.y+1)*T,4.7*T,9*T);b.rect((r.x+12)*T,(r.y+4.6)*T,4.35*T,2.05*T);};
-  shadedLamp(g,r,tint,{x,y,r:224,z:70,size:3},224,157,tint?.16:.73,tint?'247,191,119':'0,0,0',hall,lit);
+  shadedLamp(g,r,tint,{x,y,r:160,z:70,size:3},160,115,tint?.11:.46,tint?'244,168,96':'0,0,0',hall,lit*lanternFlicker(x));
 }
 function landingExposure(e){
   const r=winterFloor(e.x,e.y);
@@ -17481,7 +17496,7 @@ function landingExposure(e){
   const hall=groundEase((v-4.6)/.45)*groundEase((6.65-v)/.45);
   const amount=groundEase((u-10.8)/7)*Math.max(hall,groundEase((u-16.1)/.5));
   if(!amount)return null;
-  const night=landingNight(),warm=r.abandoned?0:night;
+  const night=landingNight(),warm=r.abandoned?0:night*.7;
   const windowY=lerp(2.65,8.65,groundEase((v-4)/3.2));
   return {x:Math.max(.55,21-u),y:lerp(windowY,4.35,warm)-v,warm,
     amount:amount*(r.abandoned?1-.74*night:1)};
@@ -19751,7 +19766,7 @@ function roomLamps(r){
   if(r===stationRoom && stationGenerator)for(const l of stationLamps)lamps.push({x:l.x,y:l.y+9,rx:104,ry:85,s:.83,electric:true});
   if(r.block && !r.abandoned){
     const [x,y]=landingLamp(r);
-    lamps.push({x,y,rx:224,ry:157,s:.73*landingNight(),hall:(u,v)=>u>=16.2 && u<=21.2 && v>=.9 && v<=10.1 || u>=11.9 && v>=4.5 && v<=6.75});
+    lamps.push({x,y,rx:160,ry:115,s:.46*landingNight(),hall:(u,v)=>u>=16.2 && u<=21.2 && v>=.9 && v<=10.1 || u>=11.9 && v>=4.5 && v<=6.75});
   }
   const counter=district.clerkCounter;
   if(counter && r===livingFloor(1)){
@@ -20004,7 +20019,7 @@ function residenceWall(h,side){
     }else{
       const lx=left-17,ly=base-50;
       g.fillStyle='#414b44';g.fillRect(left-7,base-62,5,62);
-      paintBulkhead(g,lx,ly+2,12,23,.82);
+      paintKeroseneLamp(g,lx,ly+4,13,0);
     }
 
   }
@@ -29037,8 +29052,8 @@ function drawRoomLights(g,inView,tint){
   lightLanding(g,winterFloor(P.x,P.y),tint);
   const counter=district.clerkCounter,entry=storyEntrance(livingFloor(1));
   if(entry && inView(entry.x,entry.y,90) && !winterFloor(P.x,P.y))
-    shadedLamp(g,entry,tint,{x:entry.x-entry.width*.52-8,y:entry.y+5,r:48,z:55,size:2},48,32,
-      tint?.26:.64,tint?'246,191,111':'0,0,0');
+    shadedLamp(g,entry,tint,{x:entry.x-entry.width*.52-8,y:entry.y+5,r:40,z:55,size:2},40,27,
+      tint?.18:.42,tint?'244,168,96':'0,0,0',null,lanternFlicker(entry.x));
   if(counter && inView(counter.x,counter.y,70) && winterFloor(P.x,P.y)===livingFloor(1)){
     const [x,y]=counterLampPoint(counter);
     const [dx,dy]=raisedOffset(counter.x+counter.w/2,counter.y+counter.h/2,fittingHeight[counter.fitting],false);
