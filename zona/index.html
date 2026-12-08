@@ -16418,13 +16418,15 @@ function paintWindowLamps(g,h,side,tex,lift,along,across){
   const panes=h.winterLights?.[side],power=clamp(darkness()*1.75,0,1);
   if(!panes || !power)return;
   for(const p of panes){
-    const level=windowLight(h,side,p.u,p.floor);
+    const fire=windowFire(h),level=windowLight(h,side,p.u,p.floor)*(fire?.78*windowFlicker(h,side,p.u):1);
     if(level<.02)continue;
     const height=1-p.y/tex.height,scale=1+lift*height,mask=new Path2D(),opacity=g.globalAlpha*power*level;
     g.save();g.transform(scale,0,-(along+p.x*lift)/tex.height,-across/tex.height,
       p.x*scale+along*height,across*height);g.globalAlpha*=power*level;
     const light=g.createLinearGradient(0,0,p.w,p.h);
-    light.addColorStop(0,'#e2cb9d');light.addColorStop(.52,'#caab77');light.addColorStop(1,'#886748');
+    // Огонь печи в глубине комнаты окрашивает стекло рыжим, лампа станции — светлым.
+    if(fire){light.addColorStop(0,'#d69a5c');light.addColorStop(.52,'#a86a3c');light.addColorStop(1,'#653a22');}
+    else{light.addColorStop(0,'#e2cb9d');light.addColorStop(.52,'#caab77');light.addColorStop(1,'#886748');}
     g.fillStyle=light;
     // Leave the muntins and a narrow rim of frozen glass visible.
     const glass=new Path2D();
@@ -19738,15 +19740,15 @@ function roomLamps(r){
   const near=(x,y)=>lamps.some(l=>dst(l.x,l.y,x,y)<T);
   const home=shoreHomes.find(home=>home.room===r);
   if(home){
-    lamps.push({x:home.hearth.x,y:home.hearth.y,rx:79,ry:63,s:.84});
+    lamps.push({x:home.hearth.x,y:home.hearth.y,rx:79,ry:63,s:.84,fire:true});
     const o=home.lamp;
     if(o)lamps.push({x:o.x+o.w/2,y:o.y+o.h/2,rx:39,ry:32,s:.50});
   }
-  for(const h of district.heaters)if(inside(h.x,h.y) && !near(h.x,h.y))lamps.push({x:h.x,y:h.y,rx:98,ry:85,s:.83});
+  for(const h of district.heaters)if(inside(h.x,h.y) && !near(h.x,h.y))lamps.push({x:h.x,y:h.y,rx:98,ry:85,s:.83,fire:true});
   // Порядок источников не меняется, погасшая печь остаётся в списке с нулевой силой.
   for(const stove of r===barracks?barrackHeaters:[stoveIn(r)])
-    if(stove && !near(stove.at.x,stove.at.y))lamps.push({x:stove.at.x,y:stove.at.y,rx:69,ry:60,s:stoveBurning(stove)?.82:0});
-  if(r===stationRoom && stationGenerator)for(const l of stationLamps)lamps.push({x:l.x,y:l.y+9,rx:104,ry:85,s:.83});
+    if(stove && !near(stove.at.x,stove.at.y))lamps.push({x:stove.at.x,y:stove.at.y,rx:69,ry:60,s:stoveBurning(stove)?.82:0,fire:true});
+  if(r===stationRoom && stationGenerator)for(const l of stationLamps)lamps.push({x:l.x,y:l.y+9,rx:104,ry:85,s:.83,electric:true});
   if(r.block && !r.abandoned){
     const [x,y]=landingLamp(r);
     lamps.push({x,y,rx:224,ry:157,s:.73*landingNight(),hall:(u,v)=>u>=16.2 && u<=21.2 && v>=.9 && v<=10.1 || u>=11.9 && v>=4.5 && v<=6.75});
@@ -19778,7 +19780,9 @@ function lampSeen(l,x,y){
 }
 const roomLightGeometry=new Map();
 // Освещённость точки комнаты r: 0 — темно, 1 — как под самой лампой.
-function roomLightAt(r,x,y,spread=1){
+// glass — свет, видный снаружи сквозь окно: электричество есть только на
+// станции с генератором, в посёлках окна светят только печи и очаги.
+function roomLightAt(r,x,y,spread=1,glass=false){
   if(!r)return 0;
   const lamps=roomLamps(r);
   if(!lamps.length)return 0;
@@ -19793,7 +19797,7 @@ function roomLightAt(r,x,y,spread=1){
     roomLightGeometry.set(key,geo);
   }
   let dark=1;
-  for(let i=0;i<lamps.length;i++)dark*=1-lamps[i].s*geo.k[i];
+  for(let i=0;i<lamps.length;i++)if(!glass || lamps[i].fire || lamps[i].electric)dark*=1-lamps[i].s*geo.k[i];
   return 1-dark;
 }
 // Точка комнаты за окном: на этаже floor, в 1¼ клетки от наружной грани стены.
@@ -19812,7 +19816,13 @@ function paneRoomPoint(h,side,u,floor=1){
 function windowLight(h,side,u,floor=1){
   if(winterVacant(h))return 0;
   const p=paneRoomPoint(h,side,u,floor);
-  return p?clamp(roomLightAt(p.room,p.x,p.y,2.6)*2.1,0,1):0;
+  return p?clamp(roomLightAt(p.room,p.x,p.y,2.6,true)*2.1,0,1):0;
+}
+// Окно без электричества: огонь печи за стеклом тусклый и дрожит.
+function windowFire(h){return h!==stationHouse;}
+function windowFlicker(h,side,u){
+  const phase=hash2(h.x+side*7,h.y+Math.round(u))*6.28,t=environmentTime;
+  return .84+.1*Math.sin(t*5.3+phase)+.06*Math.sin(t*13.7+phase*3);
 }
 // Свет у двери изнутри: proximity — сколько света доходит до самого проёма
 // (пятно на снегу), seen — сколько освещённой комнаты видно сквозь проём.
@@ -19842,14 +19852,15 @@ function windowSpillSprite(width,floor){
     const v=clamp((Math.min(top,ceil/k)-Math.max(sill,F/k))/(top-sill),0,1);
     const lo=x+(-half-x)*k,hi=x+(half-x)*k;
     const u=clamp((Math.min(hi,glow)-Math.max(lo,-glow))/(2*glow),0,1);
-    const t=clamp(Math.hypot(x,y,mid)/(R+mid),0,1),p=v*u*Math.pow(1-t,2);
+    // Свет гаснет до нуля внутри спрайта, поэтому края картинки не видны.
+    const t=clamp(Math.max(Math.hypot(x,y,mid)/(R+mid),Math.hypot(x,y)/R),0,1),p=v*u*Math.pow(1-t,2);
     power[j*w+i]=p;peak=Math.max(peak,p);
   }
   for(let n=0;n<w*h;n++){d[n*4]=255;d[n*4+1]=211;d[n*4+2]=148;d[n*4+3]=Math.round(255*power[n]/(peak||1));}
   g.putImageData(im,0,0);windowSpillSprites.set(key,c);return c;
 }
 function windowSpill(g,s,tint){
-  const level=s.level*(s.floor>1?.5/s.floor:1);
+  const level=s.level*(s.floor>1?.5/s.floor:1)*(s.fire?.26:1);
   if(level<.02)return;
   g.save();g.globalAlpha*=(tint?.15:.4)*level;
   g.transform(s.ny,-s.nx,s.nx,s.ny,s.x,s.y);
@@ -19874,8 +19885,8 @@ function windowSpills(inView){
         const u=h.residenceWalls?pane.u:pane,floor=h.residenceWalls?pane.floor:1;
         const x=h.x*T+(side===1?w:side%2?0:u),y=h.y*T+(side===2?d:side%2?u:0);
         if(!inView(x,y,80))continue;
-        const level=windowLight(h,side,u,floor)*fade;
-        if(level>.02)out.push({x,y,nx,ny,w:h.residenceWalls?pane.w:26,floor,level});
+        const fire=windowFire(h),level=windowLight(h,side,u,floor)*fade*(fire?windowFlicker(h,side,u):1);
+        if(level>.02)out.push({x,y,nx,ny,w:h.residenceWalls?pane.w:26,floor,level,fire});
       }
     }
   }
