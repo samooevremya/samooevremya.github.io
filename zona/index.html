@@ -3545,6 +3545,7 @@ function hurt(e, dmg, src, ang, shot, meleeHit=false, bulletHit=false) {
     if (src && src.alive !== undefined && S.bleed < 3 && chance(src.kind === 'dog' ? 0.4 : 0.3 - def())) { S.bleed++; msg(S.bleed > 1 ? 'Сильное кровотечение! Перевяжись.' : 'Кровотечение. Бинт его остановит.', 'bad'); }
   }
   if(e!==P && e.kind==='human' && e.fac==='loner' && dmg>0){e.needsDressing=true;e.careCheck=S.min+3;releasePatient(e.carePatient||e);}
+  if(dmg>0 && src?.species==='wolf')lifeOnBite(e);
   e.hp -= dmg; e.flash = 0.12;
   if (e !== P && e.kind === 'human' && e.hp > 0 && chance(0.35)) callout(e, 'hurt');
   if (ang !== undefined) { e.kx += Math.cos(ang) * 60; e.ky += Math.sin(ang) * 60; }
@@ -3570,6 +3571,7 @@ function kill(e, src,loud=false,attackWitnesses) {
   if (e === P) { deathT = 1.6; play('hurt'); return; }
   if(e.wildId)fallenWild(e);
   if (e.sid) S.dead[e.sid] = 1;
+  lifeOnKill(e,src);
   if (e.den) clearedDen(e.den);
   const witnesses = src === P && e.fac === 'loner' ? (attackWitnesses ?? lonerWitnesses(e,loud)) : null;
   (witnesses || ents).forEach(o => { if (o.alive && o !== e && o.kind === 'human' && o.fac === e.fac && dE(o, e) < 420) o.morale = (o.morale === undefined ? 1 : o.morale) - 0.3; });
@@ -10996,6 +10998,7 @@ function noteSettlementTake(o,id,moved){
   if(entry){entry.q+=moved;entry.penalty+=penalty;}
   else st.debt.push({id,q:moved,stash:o.stash,penalty,owner:witness.sid||null});
   if(fresh){
+    noteLife('theft',P.x,P.y);
     const caught=witness.shoreChild?['А я всё видел! Это не ваше!','Я маме скажу!']:
       ['Эй! Это не твоё. Положи на место.','Ты что там шаришь? Это чужое!','Руки убери. Не тобой положено.'];
     sayLine(witness,caught[Math.floor(Math.random()*caught.length)]);
@@ -13625,6 +13628,7 @@ function residentStory(e){
 function talkMemory(e){return S.flags.residentTalk?.[e.sid||e.uid];}
 function residentGreeting(e,opening){
   const cold=standingGreeting(e);if(cold)return cold;
+  const life=lifeGreeting(e);if(life)return life;
   const mem=talkMemory(e),story=residentStory(e);
   if(mem?.reply!=null)return story.replies[mem.reply]?.[2]||opening;
   if(mem?.met && story.resume)return story.resume;
@@ -13661,7 +13665,7 @@ function winterLocalTopics(e,work){
   const mem=talkMemory(e)||{},story=residentStory(e),options=[...standingOptions(e),...sewingOptions(e,work)];
   if(!mem.met)options.push(rememberAnswer(e,'met',true,story.ask,story.answer));
   else if(mem.reply==null)story.replies.forEach(([q,a],i)=>options.push(rememberAnswer(e,'reply',i,q,a)));
-  options.push(...heardSceneOptions(e),...gunrunnerRumour(e));
+  options.push(...lifeTopics(e),...heardSceneOptions(e),...gunrunnerRumour(e));
   const other=residentIntroductions[e.sid];
   if(other && !mem.introduction && S.flags.residentTalk?.[other[0]]?.met)
     options.push(rememberAnswer(e,'introduction',true,other[1],other[2]));
@@ -13707,6 +13711,265 @@ function winterLocalTopics(e,work){
     options.push(rememberAnswer(e,'caseBack',true,'Кейс целым дошёл?','Замок туговат, но внутри всё сухое. За это я и боялась больше всего. Спасибо, Витя.'));
   if(e.assisted && !mem.care)options.push(rememberAnswer(e,'care',true,'Тогда удалось перевязать рану?','Да, с перевязкой справились. Хорошо, что рядом люди были.'));
   return options;
+}
+
+// Живые разговоры жителей. Каждый помнит, когда и о чём говорил с героем,
+// узнаёт новости от соседей и рассказывает про округу.
+// Варианты выбирает hash2 по жителю и дню: общий генератор случайных чисел мира не трогаем.
+const lifeShore=new Set(['shoreSeller','shoreChief','netmaker','boatwright','fisher','housekeeper','anya','mitya','shorePatrol','shorePost']);
+const lifeBase='Разрушенная военная база',lifeLake='Рыбацкий посёлок',lifeFlat='Берёзки';
+function lifeHome(e){
+  if(e.garrisonIndex!=null || /^(base|resistance-)/.test(e.sid||''))return lifeBase;
+  return lifeShore.has(e.sid)?lifeLake:lifeFlat;
+}
+function lifeKind(e){
+  if(e.shoreChild)return 'child';
+  if(['stepych','shoreChief','baseChief'].includes(e.sid))return 'leader';
+  if(['tamara','shoreSeller','baseSeller','baseMedic','baseSmith'].includes(e.sid))return 'trader';
+  if(lifeHome(e)===lifeBase)return 'soldier';
+  if(e.flatRole==='постовой' || ['mihalych','shorePatrol','shorePost'].includes(e.sid))return 'guard';
+  return 'civilian';
+}
+function lifeMem(e){const all=S.flags.lifeTalk||={};return all[e.sid||e.uid]||={};}
+function lifeDay(){return Math.floor(S.min/1440);}
+function lifeSeed(e,salt){let h=0;for(const c of (e.sid||'')+salt)h=h*31+c.charCodeAt(0)|0;return h;}
+function lifePick(list,e,salt){return list[Math.floor(hash2(lifeSeed(e,salt),lifeDay())*list.length)];}
+const lifeAtWords={'Берёзки':'в Берёзках','Рыбацкий посёлок':'в рыбацком посёлке','Разрушенная военная база':'на базе','Зимняя дорога':'на дороге',
+  'Замёрзшее озеро':'на озере','Замёрзшее болото':'на болоте','Охотничья вышка':'у охотничьей вышки','Склад':'у склада','Сотый километр':'на Сотом километре',
+  'Старая водокачка':'у старой водокачки','Хутор':'на Хуторе'};
+function lifeAt(place){return lifeAtWords[place]||'у места «'+place+'»';}
+function lifeCap(t){return t&&t[0].toUpperCase()+t.slice(1);}
+function lifeFirst(name){return name.replace(/^(Тётя|Сержант|Старший сержант|Младший сержант|Ефрейтор|Рядовой) /,'').split(' ')[0];}
+
+// ---------- Новости и поступки ----------
+// Свидетели знают сразу, своё поселение — через 40 минут, остальные — через 8 часов.
+// Дети слышат только то, что говорят у них дома.
+function lifeLog(){return S.flags.lifeNews||=[];}
+function noteLife(k,x,y,extra={}){
+  // Верхние этажи лежат на карте отдельно: место считаем по земле под зданием.
+  const g=incidentGround({x,y},winterFloor(x,y));
+  const log=lifeLog(),place=atlasPlace(g.x/T,g.y/T),town=settlementAt({x,y})||place;
+  const old=log.find(n=>n.k===k && n.place===place && n.who===extra.who && S.min-n.at<90);
+  if(old){old.at=S.min;old.n=(old.n||1)+1;return old;}
+  const w=ents.filter(o=>o.alive && o.kind==='human' && o.sid && o!==P && dE(o,{x,y})<340).map(o=>o.sid);
+  const id=(S.flags.lifeNewsId=(S.flags.lifeNewsId||0)+1);
+  const n={id,k,at:S.min,place,town,w,seen:dE(P,{x,y})<340,...extra};
+  log.push(n);while(log.length>30)log.shift();
+  return n;
+}
+function lifeKnows(e,n){
+  if(n.w?.includes(e.sid))return true;
+  const age=S.min-n.at,home=lifeHome(e);
+  if(n.town===home)return age>=40;
+  return lifeKind(e)!=='child' && age>=480;
+}
+// Что случилось у самого героя — об этом жители говорят при встрече, один раз.
+const lifeDeedKinds=new Set(['wolfKilled','deerKilled','strangerKilled','theft','murder','heroBitten']);
+function lifeStoryDeeds(){
+  const q=S.flags.flatStory;if(!q)return [];
+  const deeds=[];
+  if(q.fueled)deeds.push({key:'fire',town:lifeFlat});
+  if(q.hides)deeds.push({key:'hide',town:lifeFlat});
+  if(q.delivered)deeds.push({key:'case',town:lifeFlat});
+  if(Object.keys(q.installed||{}).length>=3)deeds.push({key:'relays',town:lifeFlat});
+  if(q.rescued)deeds.push({key:'slava',town:'all'});
+  return deeds;
+}
+const lifeStoryLines={
+  fire:{all:'Говорят, ты постовым костёр развёл. Сразу видно — руки откуда надо растут.',child:'А это ты костёр во дворе зажёг? Он так трещал! Мы из окна смотрели.'},
+  hide:{all:'Тамара хвалилась: шкуру ей принёс, хорошую, без дыр. Охотник, значит.',child:'Ты правда оленя добыл? Сам? А рога у него были?'},
+  case:{all:'Тамара довольная ходит: кейс её целым дошёл. Хорошо, что не побоялся.',child:'Тётя Тамара сказала, ты кейс нашёл. Там лекарства, нам их трогать нельзя.'},
+  relays:{all:'Степыч говорит, все три передатчика стоят. Теперь, если что, своих позовём. Спасибо тебе.',child:'Говорят, ты радио по лесу расставил. Теперь можно будет на базу звонить?'},
+  slava:{all:'Говорят, ты у вышки охотника от смерти вытащил. Славу. Он мужик хороший, повезло ему с тобой.',child:'Говорят, ты охотника спас, а его волки кусали! Тебе страшно было?'}
+};
+function lifeDeedLine(e,d){
+  const child=lifeKind(e)==='child',at=' '+lifeAt(d.place);
+  if(d.key)return child?lifeStoryLines[d.key].child:lifeStoryLines[d.key].all;
+  switch(d.k){
+    case 'wolfKilled':return child?'Ты волка убил? Настоящего? Покажи, как ты прицелился!':'Говорят, ты волка'+at+' положил. Хорошее дело, их и так развелось.';
+    case 'deerKilled':return child?'А ты оленя добыл? Его жалко… но мясо вкусное.':'Говорят, ты оленя'+at+' добыл. Мясо нынче в цене, с охотой у нас туго.';
+    case 'strangerKilled':return child?'Говорят, ты стрелял в чужих. Мама сказала, это взрослые дела.':'Говорят,'+at+' стреляли, чужие полегли. Твоих рук дело? Ну… им туда и дорога, наверное.';
+    case 'heroBitten':return child?'Тебя волки кусали? Больно было? Покажи!':'Говорят, тебя'+at+' волки потрепали. Ты в одиночку туда больше не суйся.';
+    case 'theft':return standingLevel(d.town)==='suspect'||standingLevel(d.town)==='thief'?null:
+      child?'А я помню, как ты чужое взял. Больше так не делай, ладно?':'Было дело, ты у нас чужое брал. Рассчитался — и ладно. Но люди такое помнят.';
+    case 'murder':return child?'Это из-за тебя… '+d.who+' больше нет. Не подходи ко мне!':'Ты убил нашего — '+d.who+'. Не жди от меня доброго слова.';
+  }
+  return null;
+}
+function lifeDeeds(e){
+  const home=lifeHome(e),deeds=[];
+  for(const d of lifeStoryDeeds())if(d.town==='all' || d.town===home)deeds.push(d);
+  for(const n of lifeLog())if(lifeDeedKinds.has(n.k) && lifeKnows(e,n))deeds.push(n);
+  return deeds;
+}
+// Новая встреча: реакция на свежий поступок, на свитер в мороз, на долгую разлуку.
+function lifeGreeting(e){
+  if(!e?.sid || e===P)return null;
+  const mem=lifeMem(e);
+  // Один и тот же разговор может спросить приветствие дважды.
+  if(mem.greetAt===S.min)return mem.greetLine||null;
+  const told=mem.deeds||={},child=lifeKind(e)==='child';
+  const fresh=lifeDeeds(e).filter(d=>!told[d.key||d.id]);
+  let line=null;
+  for(let i=fresh.length-1;i>=0 && !line;i--)line=lifeDeedLine(e,fresh[i]);
+  for(const d of fresh)told[d.key||d.id]=1;
+  if(!line && !S.armor && !winterFloor(P.x,P.y) && mem.sweater!==lifeDay()){
+    mem.sweater=lifeDay();
+    line=child?'Ты почему без куртки? Мне бы мама уши надрала!':'Ты чего в одном свитере по морозу? Где куртка? Простынешь — кто тебя лечить будет?';
+  }
+  const last=mem.lastAt;
+  if(!line && last!=null){
+    if(S.min-last>2880)line=child?'Ты где так долго был? Мы уж думали, ты ушёл насовсем.':lifePick(['Давно тебя видно не было. Живой — и ладно.','О, пропащая душа! А мы уж и не чаяли.','Сколько дней не заходил. Рассказывай, где носило.'],e,'away');
+    else if(S.min-last<15 && mem.talks>0)line=child?'Опять ты! Ещё поиграем?':lifePick(['Ещё что-то забыл спросить?','Снова ты? Ну, говори.','Что, не договорили?'],e,'again');
+  }
+  mem.lastAt=S.min;mem.talks=(mem.talks||0)+1;mem.greetAt=S.min;mem.greetLine=line;
+  return line;
+}
+
+// ---------- «Что нового?» ----------
+function lifeNewsLine(e,n,heard){
+  const child=lifeKind(e)==='child',at=lifeAt(n.place);
+  const ago=S.min-n.at<60?'только что':S.min-n.at<300?'недавно':S.min-n.at<1440?'сегодня':'вчера';
+  const pre=heard?lifePick(['Ты, наверное, уже слышал: ','Да ты уж знаешь, поди: ','Все уже говорят: '],e,'heard'+n.id):'';
+  switch(n.k){
+    case 'residentBitten':return pre+(child?'Волки на одного нашего напали — '+n.who+'! Теперь с повязкой ходит.':ago+' '+at+' волки на нашего кинулись — '+n.who+'. Отбились, но крови много. Зверь совсем страх потерял.');
+    case 'residentDied':return pre+(child?'Взрослые плачут. '+n.who+' больше не придёт.':n.who+' больше нет. '+({wolf:'Волки',cold:'Замёрз',storm:'Метель'}[n.cause]||'Погиб')+' '+at+'. '+lifePick(['Держись дорог, не ходи один.','Помянуть бы, да нечем.','Каждую зиму кого-то недосчитываемся.'],e,'died'+n.id));
+  }
+  return null;
+}
+function lifeCampLine(e){
+  const site=roadCampToday(),h=hour();
+  if(!site || h<9 || h>=19 || !['guard','soldier','trader','leader'].includes(lifeKind(e)))return null;
+  return lifePick(['С утра костёр видели '+site.at+'. Чужие, двое. Обойди стороной или иди спокойно, оружием не размахивай.',
+    'Наши видели дым '+site.at+'. Кто-то с ночёвкой встал. Не наши это.'],e,'camp');
+}
+const lifeDaily={
+  [lifeFlat+':civilian']:['Ночью трубы так гудели — я до утра не спала. Михалыч обещал глянуть.','Дети опять в тамбуре снег развели. Пока домету, они новый натащат.','Воду носим с первого этажа, ведро за ведром. К вечеру руки не поднимаются.','Тамара говорит, крупы до конца месяца хватит, если не жадничать.','Вчера в коридоре лампу оставили на всю ночь. Масло-то не казённое.','Сегодня тихо. Я такие дни люблю: всё переделаешь, и сесть можно.'],
+  [lifeFlat+':guard']:['Ночью у дороги кто-то фонарём мигал. Пока дошли — никого.','Дров на смену хватает, а вот спичек впритык. Береги свои.','На посту главное — не задремать у огня. Пригрелся — пропал.','Под утро самый мороз. Потом солнце встанет — сразу легче.','Следы у ограды видели, волчьи. Близко не подходили, но кружили.','Смена прошла спокойно. Ни чужих, ни зверя. Так бы каждый день.'],
+  [lifeFlat+':child']:['А мы сегодня в прятки играли, меня никто не нашёл!','Михалыч обещал санки сделать, если зима не кончится. А она не кончится!','У Дениски варежка пропала. Опять тётя Лида искать будет.','Мы снеговика слепили, а ночью его замело. Завтра нового слепим!','Нам на улицу только до обеда можно. А после обеда холодно.'],
+  [lifeLake+':civilian']:['Лунки за ночь затянуло, с утра опять долбили.','Рыба сегодня шла плохо. Говорят, к метели.','Сети сохнут у печки, в доме дышать нечем. Зато целые.','Лёд нынче толстый, хоть на санях езжай. Только ветер злой.','Яков опять цену на крупу поднял. Ворчим, а берём.'],
+  [lifeLake+':guard']:['На льду ночью огоньков не было. Значит, чужих нет.','Волков с берега слышно было, далеко, за озером.','Тихо сегодня. Я тишине не верю, но рад ей.'],
+  [lifeLake+':child']:['Мы сегодня на льду катались! Только взрослым не говори.','Дядя Илья окуня поймал, вот такого!','А у нас кошка рыбу утащила, все смеялись.'],
+  soldier:['Ночью опять тревогу гоняли. Учебную, говорят. Спать не дали.','Каша сегодня со вчерашней пахнет. Ну, не жалуемся.','Генерал опять карты разложил. Что-то затевает.','Патроны считаем по штуке. Ни одного зря.','С вышки видно было — по трассе кто-то шёл. Свернул в лес.','Сменился с поста, ноги не чувствую. Сейчас бы к печке.'],
+  trader:['Товар идёт плохо: денег ни у кого нет, всё на обмен.','Сегодня завоз был, кое-что свежее есть. Заглядывай.','Цены я не придумываю. Как дорога, так и цена.','Спрашивают больше всего бинты да спички. Без них никуда.'],
+  leader:['Людей бы побольше, а еды поменьше уходило. Так не бывает.','Сегодня всё по порядку. Не люблю, когда тихо слишком долго.','Каждый день думаю, что зимовать ещё долго. Всегда долго.','Ты дела делаешь — люди видят. Это дорогого стоит.']
+};
+function lifeDailyLine(e){
+  const mem=lifeMem(e),pool=lifeDaily[lifeHome(e)+':'+lifeKind(e)]||lifeDaily[lifeKind(e)]||lifeDaily[lifeHome(e)+':civilian'];
+  const used=mem.daily||=[];const free=pool.map((t,i)=>i).filter(i=>!used.includes(i));
+  if(!free.length)return null;
+  return {i:free[Math.floor(hash2(lifeSeed(e,'daily'),lifeDay())*free.length)],pool};
+}
+function lifeNews(e){
+  const mem=lifeMem(e),told=mem.news||=[],heard=S.flags.lifeHeard||={};
+  const fresh=lifeLog().filter(n=>!lifeDeedKinds.has(n.k) && !told.includes(n.id) && S.min-n.at<2880 && lifeKnows(e,n) && n.who!==e.name).reverse();
+  for(const n of fresh){
+    const line=lifeNewsLine(e,n,heard[n.id]||n.seen);
+    if(line)return {line:lifeCap(line),done:()=>{told.push(n.id);while(told.length>30)told.shift();heard[n.id]=1;}};
+  }
+  if(mem.camp!==lifeDay()){const line=lifeCampLine(e);if(line)return {line,done:()=>{mem.camp=lifeDay();}};}
+  if(mem.dayTalk!==lifeDay()){
+    const d=lifeDailyLine(e);
+    if(d)return {line:d.pool[d.i],done:()=>{mem.dayTalk=lifeDay();mem.daily.push(d.i);}};
+  }
+  return null;
+}
+
+// ---------- Округа ----------
+const lifePlaces={
+  [lifeFlat]:{facts:['В Берёзках жилая только Пятиэтажка. Остальные корпуса брошены — по пустым квартирам ещё кое-что лежит, а в жилом без спросу ничего не бери.',
+    'У Тамары на первом этаже лавка: еда, бинты, термосы. Михалыч оружие чинит, если попросить.',
+    'К югу от Берёзок в лесу волки ходят. К ограде не подходят, а в лес один не суйся.'],
+    back:'Ну вот ты и дома. Тут хоть стены свои.'},
+  'Сотый километр':{facts:['Сотый километр — старая станция. Через пути перекинут пешеходный мост: по нему к озеру и рыбакам короче всего.',
+    'Мимо станции дорога на юг, к базе. Чужие на ней иногда встают на ночлег. Увидишь дым — думай, прежде чем подходить.'],
+    back:'Станция стоит? Мост ещё держится? Ну и хорошо.'},
+  'Замёрзшее озеро':{facts:['Озеро встало крепко, рыбаки на нём лунки держат. На льду не беги — растянешься, костей не соберёшь.',
+    'На озере ветер злее, укрыться негде. Если метель начинается, к берегу иди, к домам.'],
+    back:'По льду ходил? И не упал ни разу? Повезло.'},
+  [lifeLake]:{facts:['Рыбацкий посёлок у озера. Староста там Лука, торгует Яков. Народ тихий, но по-людски примут.',
+    'В посёлке рыбой живут: лунки, сети, лодки вмёрзшие у берега. Вера там любую одёжку зашьёт.'],
+    back:'У рыбаков был? Как они там, не голодают?'},
+  [lifeBase]:{facts:['На юге разрушенная военная база. Там Сопротивление стоит. Через КПП пускают, если по делу.',
+    'На базе свой техник — пластины в куртки ставит. И медик есть, и торговец. Цены военные, кусаются.'],
+    back:'На базе был? Сопротивление видел? И как они, держатся?'},
+  'Охотничья вышка':{facts:['На западе охотничья вышка. С неё далеко видно, охотники с неё зверя высматривают.',
+    'Возле вышки волчья стая ходит. Охотника там чуть не загрызли. Один туда не ходи, а пойдёшь — держи огонь под рукой: зверь огня боится.'],
+    back:'У вышки был? Волков не встретил? Ну, значит, повезло.'},
+  'Склад':{facts:['На западе старый склад, давно брошенный. На полках ещё бывает чем поживиться — бинты, проволока, а иной раз и мех попадётся.',
+    'От склада до охотничьей вышки рукой подать. Если к вышке идёшь — заверни.'],
+    back:'На складе был? Нашёл что-нибудь путное?'},
+  'Замёрзшее болото':{facts:['Болото замёрзло, но идти по нему тяжело: камыш, кочки, снег проседает.',
+    'Через болото на запад путь короче, только в темноте там заплутать — раз плюнуть.'],
+    back:'Через болото ходил? Ноги-то сухие?'},
+  'Старая водокачка':{facts:['Старая водокачка у западной дороги. Башню далеко видно — по ней и держись.',
+    'У насосной вода до конца не замерзает, там брод. Промочишь ноги — сразу к огню, иначе пропадёшь.'],
+    back:'Водокачка стоит? Через брод шёл? Ноги отогрел потом?'},
+  'Хутор':{facts:['Хутор на юго-западе. Там семья живёт, а с краю охотничья хижина. Охотники оттуда мясо по поселениям носят.',
+    'Вокруг Хутора лес, и волки к жилью жмутся. Под вечер туда лучше не идти.'],
+    back:'На Хуторе был? Охотников видел? Привет им при случае.'}
+};
+const lifeCompass=['на восток','на юго-восток','на юг','на юго-запад','на запад','на северо-запад','на север','на северо-восток'];
+function lifeSite(name){return atlasSites.find(s=>s[0]===name);}
+function lifeWay(from,to){
+  const a=lifeSite(from),b=lifeSite(to);if(!a||!b||a===b)return '';
+  const dx=b[1]-a[1],dy=b[2]-a[2],d=Math.hypot(dx,dy);
+  const dir=lifeCompass[(Math.round(Math.atan2(dy,dx)/(Math.PI/4))+8)%8];
+  return 'Отсюда '+dir+', '+(d<90?'недалеко':d<180?'не так уж далеко':'далеко')+'. ';
+}
+function lifePlaceTopic(e){
+  const known=S.flags.lifePlaces||={},home=lifeHome(e),child=lifeKind(e)==='child';
+  const sites=Object.keys(lifePlaces).filter(s=>!child || s===home).filter(s=>(known[s]?.n||0)<lifePlaces[s].facts.length);
+  if(!sites.length)return null;
+  const centre=lifeSite(home);
+  sites.sort((a,b)=>{const p=lifeSite(a),q=lifeSite(b);return Math.hypot(p[1]-centre[1],p[2]-centre[2])-Math.hypot(q[1]-centre[1],q[2]-centre[2]);});
+  const site=sites[0],k=known[site]?.n||0;
+  return {site,line:(site===home?'':lifeWay(home,site))+lifePlaces[site].facts[k],done:()=>{
+    known[site]={n:k+1,at:S.min};(lifeMem(e).places||={})[site]=S.min;}};
+}
+// Где герой побывал — для вопроса «Дошёл?».
+let lifeVisitClock=0;
+function tickLife(dt){
+  if((lifeVisitClock+=dt)<1 || !P.alive)return;lifeVisitClock=0;
+  const g=incidentGround(P,winterFloor(P.x,P.y)),place=atlasPlace(g.x/T,g.y/T);
+  if(lifePlaces[place])(S.flags.lifeVisits||={})[place]=S.min;
+}
+function lifeBackTopics(e){
+  const mem=lifeMem(e),visits=S.flags.lifeVisits||{},back=mem.back||={},out=[];
+  for(const [site,at] of Object.entries(mem.places||{})){
+    if(back[site] || site===lifeHome(e) || !(visits[site]>at))continue;
+    out.push({t:'Дошёл до места «'+site+'», как ты рассказывал.',fn:()=>{back[site]=1;say(lifePlaces[site].back);save(true);}});
+  }
+  return out.slice(0,1);
+}
+
+// Кнопки разговора: что нового, про округу, «я дошёл».
+function lifeTopics(e){
+  if(!e?.sid)return [];
+  const options=[];
+  const news=lifeNews(e);
+  if(news)options.push({t:'Что нового?',fn:()=>{news.done();say(news.line);save(true);}});
+  const place=lifePlaceTopic(e);
+  if(place)options.push({t:lifeKind(e)==='child'?'Что тут у вас интересного?':'Расскажи про округу.',fn:()=>{place.done();say(place.line);save(true);}});
+  options.push(...lifeBackTopics(e));
+  return options;
+}
+
+// ---------- События мира ----------
+function lifeResident(e){return e && e!==P && e.sid && e.kind==='human' && e.fac==='loner' && !e.stranger && !e.gunrunner;}
+function lifeOnBite(e){
+  if(e===P)noteLife('heroBitten',P.x,P.y);
+  else if(lifeResident(e))noteLife('residentBitten',e.x,e.y,{who:lifeFirst(e.name)});
+}
+function lifeOnKill(e,src){
+  if(src===P && e.species==='wolf')noteLife('wolfKilled',e.x,e.y);
+  else if(src===P && e.species==='deer')noteLife('deerKilled',e.x,e.y);
+  else if(src===P && e.stranger)noteLife('strangerKilled',e.x,e.y);
+  else if(lifeResident(e)){
+    const who=lifeFirst(e.name),n=noteLife(src===P?'murder':'residentDied',e.x,e.y,{who,
+      cause:src==='cold'?'cold':src==='blizzard'?'storm':src?.species==='wolf'?'wolf':'other'});
+    n.town=lifeHome(e);
+  }
 }
 
 // One nearby exchange at a time. Stable event keys live with the save;
@@ -14127,7 +14390,7 @@ function winterJobs(){
 function winterService(e){
   const id=e.sid;
   const group=(id.startsWith('base')||e.garrisonIndex!=null)?'Сопротивление':'Выживальщики';
-  dialog({ent:e,n:e.name,grp:group,att:e.service},[e.activity || residentGreeting(e,e.service)],()=>{
+  dialog({ent:e,n:e.name,grp:group,att:e.service},[lifeGreeting(e) || e.activity || residentGreeting(e,e.service)],()=>{
     const options=[];
     if(winterStockIds(e).length)options.push({t:'Торговать',fn:()=>openTrade(e)});
     if(id==='baseSeller')options.push({t:'АКС-74У · в продаже позже',d:true});
@@ -27494,7 +27757,7 @@ function winterWeather(dt,runDistance=0){
     }
   }
   if(!fieldGuideActive())tickFieldHints();
-  tickResidentScenes(dt);tickResidentRemarks(dt);tickDailyMotion(dt);tickPersonalMotion(dt);tickShoreMotion(dt);tickRoadMotion(dt);
+  tickResidentScenes(dt);tickResidentRemarks(dt);tickLife(dt);tickDailyMotion(dt);tickPersonalMotion(dt);tickShoreMotion(dt);tickRoadMotion(dt);
   tickLoosePowder(dt);tickBranchSnow(dt);
   if(P.alive)winterHeatTick(dt,r,runDistance);else coldPuffs.length=0;
   tickHeroPause(dt,runDistance);
