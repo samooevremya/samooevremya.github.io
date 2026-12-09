@@ -18855,30 +18855,67 @@ function bootHollow(direction,variant){
   }
   g.putImageData(pixels,0,0);bootHollows.set(key,c);return c;
 }
+// Отпечаток валенка — вмятина в снегу, а не штамп: каблук, узкий подъём и носок
+// продавлены до плотного дна с еле заметным протектором, стенки мягкие, по краю
+// невысокий вал. Свет падает по солнцу: стенка к солнцу в тени, напротив — светлая.
+// Рельеф кэшируется в осях подошвы для 16 направлений света и трёх вариантов края.
+const soleReliefs=new Map(),soleRelief_W=7.2,soleRelief_H=4.2,soleRelief_S=.1;
+function soleDistance(x,y){
+  // Приближённое расстояние до края подошвы (меньше нуля — внутри).
+  let best=Infinity;
+  for(const [cx,cy,rx,ry] of [[-3.1,.05,1.6,1.5],[-1.0,.06,1.9,1.6],[1.6,0,3.05,1.9]]){
+    const r=Math.hypot((x-cx)/rx,(y-cy)/ry);
+    best=Math.min(best,(r-1)*Math.min(rx,ry));
+  }
+  return best;
+}
+function soleHeight(x,y,variant,deep){
+  const d=soleDistance(x,y)+.13*Math.sin(x*1.3+y*1.9+variant*2.1);
+  // Под сводом стопы дно мельче; протектор — редкие пологие бороздки на каблуке и носке.
+  const arch=Math.exp(-((x+1.05)**2)/.6);
+  const floor=-1+.3*arch+.035*(1-arch)*Math.sin(x*3.4+variant);
+  // В рыхлом снегу стенки осыпаются шире и вал выше, на утоптанном край крутой и низкий.
+  const inner=deep?.9:.4,outer=deep?.5:.18;
+  const wall=clamp((d+inner)/(inner+outer),0,1),ease=wall*wall*(3-2*wall);
+  const lip=(deep?.34:.12)*Math.exp(-((d-(deep?.8:.3))**2)/(deep?.2:.05));
+  return floor*(1-ease)+lip;
+}
+function soleRelief(direction,variant,flat,deep){
+  const key=(flat?'flat':direction)+':'+variant+':'+deep;
+  if(soleReliefs.has(key))return soleReliefs.get(key);
+  const w=Math.round(2*soleRelief_W/soleRelief_S),h=Math.round(2*soleRelief_H/soleRelief_S);
+  const c=winterCanvas(w,h),g=c.getContext('2d'),im=g.createImageData(w,h);
+  const rand=mulberry32(4711+variant),a=direction*Math.PI/8,lx=Math.cos(a),ly=Math.sin(a),e=.22;
+  for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+    const x=(i+.5)*soleRelief_S-soleRelief_W,y=(j+.5)*soleRelief_S-soleRelief_H;
+    if(soleDistance(x,y)>1.5)continue;
+    const z=soleHeight(x,y,variant,deep),grain=rand();
+    // Наклон вдоль луча: подъём по ходу света — стенка повёрнута к солнцу.
+    const slope=(soleHeight(x+lx*e,y+ly*e,variant,deep)-soleHeight(x-lx*e,y-ly*e,variant,deep))/(2*e);
+    const sun=flat?0:clamp(slope*.42,-.7,.7);
+    // Рассеянный свет: дно и стенки темнее открытого снега всегда.
+    const hollow=clamp(-z,0,1)*(deep?.55:.42);
+    const dark=Math.max(0,hollow-sun*.6),lit=Math.max(0,sun-hollow*.5);
+    const at=(j*w+i)*4;
+    if(lit>dark){im.data[at]=250;im.data[at+1]=252;im.data[at+2]=253;im.data[at+3]=255*Math.min(.8,lit)*(.85+.15*grain);}
+    else{im.data[at]=72;im.data[at+1]=94;im.data[at+2]=117;im.data[at+3]=255*Math.min(.8,dark)*(.88+.12*grain);}
+  }
+  g.putImageData(im,0,0);soleReliefs.set(key,c);return c;
+}
 function drawWinterSole(m,alpha){
-  const d=clamp((m.depth||0)*alpha,0,1),k=m.scale||1,side=m.side||1;
+  const d=clamp(m.depth||0,0,1),k=(m.scale||1)*(.95+.3*d),side=m.side||1;
   ctx.save();ctx.globalAlpha*=alpha;ctx.translate(m.x,m.y);ctx.rotate(m.a);ctx.scale(k,k*side);
-  if(d>.025){
-    const a=(Math.atan2(.82,.57)-m.a)*side;
-    const direction=(Math.round(a*4/Math.PI)%8+8)%8;
-    const variant=Math.abs(Math.floor(m.x)+Math.floor(m.y))%3;
-    ctx.save();ctx.globalAlpha*=d;
-    const w=12.8+6*d,h=6.9+5.1*d;
-    ctx.drawImage(bootHollow(direction,variant),-w/2,-h/2,w,h);ctx.restore();
-    // The soft side walls close around a smaller, less distinct tread.
-    ctx.translate(.34*d*Math.cos(a),.34*d*Math.sin(a));
-    ctx.scale(1-.17*d,1-.28*d);
-    if(!(m.blood>.08))ctx.globalAlpha*=1-.50*d;
+  const day=clamp(1-darkness()/.5,0,1),sun=day*cloudSun(m.x,m.y);
+  const [sx,sy]=sunAxis(),a=(Math.atan2(sy,sx)-m.a)*side;
+  const direction=(Math.round(a*8/Math.PI)%16+16)%16,variant=Math.abs(Math.floor(m.x)+Math.floor(m.y))%3;
+  // Утоптанный снег продавливается мельче: та же вмятина, но бледнее.
+  const deep=d>.45?1:0,relief=deep?.75+.25*d:.8+.2*d/.45;
+  if(sun>.02){ctx.save();ctx.globalAlpha*=relief*sun;ctx.drawImage(soleRelief(direction,variant,false,deep),-soleRelief_W,-soleRelief_H,2*soleRelief_W,2*soleRelief_H);ctx.restore();}
+  if(sun<.98){ctx.save();ctx.globalAlpha*=relief*(1-sun);ctx.drawImage(soleRelief(0,variant,true,deep),-soleRelief_W,-soleRelief_H,2*soleRelief_W,2*soleRelief_H);ctx.restore();}
+  if(m.blood>.08){
+    ctx.fillStyle='rgba(97,58,54,'+(.22+.30*m.blood)+')';ctx.fill(winterSole);
   }
-  ctx.save();ctx.translate(.32,.65);ctx.fillStyle='rgba(233,241,243,.56)';ctx.fill(winterSole);ctx.restore();
-  ctx.fillStyle=m.blood>.08?'rgba(97,58,54,'+(.30+.34*m.blood)+')':'rgba(69,89,107,'+(.38+.17*d)+')';
-  ctx.fill(winterSole);ctx.clip(winterSole);
-  ctx.strokeStyle='rgba(209,221,228,.55)';ctx.lineWidth=.57;
-  ctx.beginPath();
-  for(const x of [-3.7,-2.3,.3,1.8,3.3]){
-    ctx.moveTo(x,-2);ctx.lineTo(x+.55,0);ctx.lineTo(x,2);
-  }
-  ctx.stroke();ctx.restore();
+  ctx.restore();
 }
 // The two cross-sections at adjacent samples share exactly the same endpoints.
 function drawWinterFurrow(m,alpha){
@@ -22036,8 +22073,10 @@ function shoreGround(g){
         const side=(step++%2?3:-3)+rand()*1.4-.7;
         const px=x*T+dx*along/length-Math.sin(facing)*side,py=y*T+dy*along/length+Math.cos(facing)*side;
         g.save();g.translate(px,py);g.rotate(facing+.12*(rand()-.5));
-        g.fillStyle='#e2e7e466';g.fill(winterSole);g.translate(-.7,-.8);
-        g.fillStyle='rgba(72,84,90,'+(.14+.22*rand())+')';g.fill(winterSole);g.restore();
+        // Старые отпечатки рыбака — те же вмятины, что оставляют люди на ходу.
+        const [sx,sy]=sunAxis(),dir=(Math.round((Math.atan2(sy,sx)-facing)*8/Math.PI)%16+16)%16;
+        g.globalAlpha*=.5+1.4*(.14+.22*rand());
+        g.drawImage(soleRelief(dir,step%3,false,0),-soleRelief_W,-soleRelief_H,2*soleRelief_W,2*soleRelief_H);g.restore();
         along+=8.4+rand()*3.7;
       }
       along-=length;
