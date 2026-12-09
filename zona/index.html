@@ -3187,7 +3187,8 @@ function goTo(e, tx, ty, speed, dt) {
   while(p){
     const next=e.path[e.pi+1],gap=dE(e,p);
     // Travellers sharing a gate can pass on either side of the waypoint centre.
-    if(gap>=1 && !(next&&gap<24&&clearWalk(e.x,e.y,next.x,next.y,e.r)))break;
+    // Точку обхода стоящего человека проходят почти вплотную, а не срезают.
+    if(gap>=1 && !(next&&gap<(p.detour?6:24)&&clearWalk(e.x,e.y,next.x,next.y,e.r)))break;
     p=e.path[++e.pi];
   }
   if(!p){e.path=null;return distance;}
@@ -3207,14 +3208,15 @@ function goTo(e, tx, ty, speed, dt) {
   if(e.kind==='human'){
     // Промежуточная точка под открытой створкой пропускается.
     while(e.pi<e.path.length-1 && touchesWinterLeaf({x:p.x,y:p.y,r:e.r}))p=e.path[++e.pi];
-    const around=leafDetour(e,p);
+    const around=leafDetour(e,p)||standingDetour(e,p);
     if(around){e.path.splice(e.pi,0,around);p=around;}
   }
   const d=dE(e,p),dx=(p.x-e.x)/d,dy=(p.y-e.y)/d;
   // Don't animate a final step that separation would undo every frame.
   if(e.kind==='human' && !e.tgt && distance<T && e.pi===e.path.length-1){
     for(const other of ents){
-      if(other===e || !other.alive || other.kind!=='human')continue;
+      // Того, кто сам уступает дорогу, не ждут: иначе оба стоят друг перед другом.
+      if(other===e || !other.alive || other.kind!=='human' || other.yielding)continue;
       const clearance=(e.r+other.r)*(other===P?.72:1);
       if(dE(other,e)>clearance+1 || dst(other.x,other.y,tx,ty)>=clearance)continue;
       if((other.x-e.x)*dx+(other.y-e.y)*dy>0)return distance;
@@ -3927,7 +3929,9 @@ function combatHuman(e, t, W, dt) {
       return;
     }
     const moving = !e.inCover && e.role !== 'hold';
-    const acc = { bandit: 0.12, loner: 0.1, army: 0.07 }[e.fac] + (night() && d > 200 ? 0.05 : 0) + (moving ? 0.04 : 0) + (t === P && P.crouch ? 0.03 : 0);
+    const acc = { bandit: 0.12, loner: 0.1, army: 0.07 }[e.fac] + (night() && d > 200 ? 0.05 : 0) + (moving ? 0.04 : 0) + (t === P && P.crouch ? 0.03 : 0)
+      // По бегущему герою попасть труднее: он бежит медленнее прежнего, но всё равно уходит с мушки.
+      + (t === P && P.sprinting ? 0.05 : 0);
     e.crouch = 0;
     if(!fire(e,e.ang,W,W.spread+acc))return;
     e.mag--;
@@ -4583,7 +4587,7 @@ function updatePlayer(dt) {
   const attempt=IN.sprint||IN.runPointer!==null;
   const sprint = !P.winded&&wind>-.25 && powder<.76 && !draggedBody && (IN.sprint || IN.runPointer !== null) && P.st > 0 && !over && ml > 0.1;
   if (sprint) P.crouch = 0; P.sprinting = sprint;
-  // Пешком 4 шага в секунду, бегом 5: ноги успевают ступать в свои следы.
+  // Пешком 2,7 шага в секунду (шаг 22), бегом 3,5 (шаг 30): ноги ступают в свои следы.
   const stride=sprint ? 60+45*clamp(1-powder/.76,0,1) : P.crouch ? 36 : 60;
   let sp = stride * (over ? 0.55 : 1) * (1-.55*marshDepth(P.x,P.y));
   if(ml>.08)sp*=(1-.61*powder)*(1-.23*reedDensity(P.x,P.y))*(1-.55*ridgeFooting(P.x,P.y));
@@ -5756,7 +5760,7 @@ function wearAndJam(id) {
 function survival(dt) {
   survDefaults();
   // голод
-  S.food = Math.max(0, S.food - dt * 0.048 * rules().hunger);
+  S.food = Math.max(0, S.food - dt * winterTuning.hunger * rules().hunger);
   if (S.food < 20 && !S.flags.hungryMsg) { S.flags.hungryMsg = 1; msg('Ты голоден. Съешь что-нибудь из рюкзака.', 'bad'); }
   if (S.food >= 30) S.flags.hungryMsg = 0;
   if (S.food <= 0) P.hp -= 0.12 * dt;
@@ -7162,7 +7166,8 @@ function updateHumanMotion(e,g,dx,dy,d,dt,tele){
       const depth=snowDepthAt(e.x-dx,e.y-dy);
       for(const side of [-1,1])loadWinterBoot(e,side,depth);
     }
-    if(e===P && !e.jumpT)noiseAdvance=d*Math.PI/stride;
+    // Охрана слышит шаги так же часто, как до удлинения шага: на 15 пешком и 21 бегом.
+    if(e===P && !e.jumpT)noiseAdvance=d*Math.PI/(stride*(P.crouch?1:.7));
     // Опорная нога стоит на снегу, пока тело проходит над ней: за время опоры
     // ступня уходит назад ровно на пройденный телом путь, без скольжения.
     const reach=stride/bodySize(e)*.5;
@@ -10083,7 +10088,9 @@ window.__z = { clearMsgs: () => { MSGS.length = 0; radioQueue.length = 0; }, cam
 // Winter campaign tuning. Map objects supply a source type, never a settlement name.
 const winterTuning = {
   prices:{sausage:45, cans:65, bandage:45, medkit:165, tea:50, coffee:75, a9:6},
-  sprint:12, recovery:13, walkRecovery:6,
+  // Герой идёт вдвое медленнее, чем раньше (шаг 60 вместо 118): рывок и сытость
+  // тратятся вдвое медленнее, чтобы на ту же дорогу уходило столько же, как и тепло.
+  sprint:12*120/236, recovery:13, walkRecovery:6, hunger:.048*120/236,
   loot:{
     metal:[['a9',53],['bandage',18],['medkit',5],['wire',9],[null,15]],
     pack:[['cans',16],['sausage',15],['bandage',15],['matches',12],['wood',8],['tea',6],['medkit',3],['buckle',2],['lining',3],[null,20]],
@@ -10671,6 +10678,26 @@ function advanceResidentSeat(e,dt){
   const target=e.sit?0:1;
   const rise=clamp(e.campRise+(e.sit?-dt:dt)/.82,0,1);
   e.campRise=rise===target?null:rise;
+}
+// Стоящего человека на пути обходят заранее: идущий поворачивает к точке сбоку
+// от него, а не протискивается мимо боком.
+function standingDetour(e,p){
+  const len=dE(e,p);if(len<2)return null;
+  const ux=(p.x-e.x)/len,uy=(p.y-e.y)/len;
+  for(const o of ents){
+    if(o===e || !o.alive || o.kind!=='human' || (o.path && S.min-(o.lastWalk??-1)<=.2))continue;
+    const ahead=(o.x-e.x)*ux+(o.y-e.y)*uy,gap=e.r+o.r+2;
+    if(ahead<gap*.5 || ahead>Math.min(len+o.r,48))continue;
+    const off=(o.x-e.x)*-uy+(o.y-e.y)*ux;
+    if(Math.abs(off)>=gap)continue;
+    // Обходят с той стороны, куда уже смещён путь; если там тесно, с другой.
+    const pass=e.r+o.r+5;
+    for(const side of [off>0?-1:1,off>0?1:-1]){
+      const around={x:o.x-uy*side*pass,y:o.y+ux*side*pass,detour:true};
+      if(clearWalk(e.x,e.y,around.x,around.y,e.r))return around;
+    }
+  }
+  return null;
 }
 function residentReadyToWalk(e){
   setCampSeat(e,false);
@@ -17441,15 +17468,28 @@ function residentLandingDistance(p,e){
   return swing+e.r+10;
 }
 function residentDoorGoal(e,p,direction){
+  p.residentUse=S.min;
   const reach=residentLandingDistance(p,e);
   const landing=side=>({x:p.x+p.nx*reach*side,y:p.y+p.ny*reach*side});
   const exit=landing(direction),entry=landing(-direction);
   if(p.leaf && !p.target && dE(e,entry)<32){
-    p.target=1;(S.flags.openDoors||={})[p.key]=1;p.gustAt=environmentTime;
+    p.target=1;p.residentOpen=true;(S.flags.openDoors||={})[p.key]=1;p.gustAt=environmentTime;
     play(p.kind==='slide'?'gateOpen':'doorOpen',p.x,p.y,1,e);
   }
   if(dE(e,p)>reach+30 || (p.leaf && p.open<.98) || !clearWalk(e.x,e.y,exit.x,exit.y,e.r))return entry;
   residentCrossings.set(e,{p,exit});return exit;
+}
+// Зимой дверь за собой закрывают. Дверь, открытую жителем, прикрывают, когда к ней
+// полторы секунды никто не шёл и в зоне хода створки никого нет.
+function closeResidentDoors(){
+  for(const p of winterPassages){
+    if(!p.residentOpen || !p.leaf || !p.target || p.open<.98 || doorGesture?.p===p)continue;
+    if(S.min-(p.residentUse??-1)<1.5)continue;
+    if(ents.some(o=>o.alive && dE(o,p)<p.width+(o.r||11)+6))continue;
+    p.residentOpen=false;p.target=0;delete (S.flags.openDoors||{})[p.key];
+    p.leaf.solid=1;buildGrids();
+    play((p.kind==='slide'?'gate':'door')+'Close',p.x,p.y,1);
+  }
 }
 function finishResidentCrossing(e,speed,dt){
   const crossing=residentCrossings.get(e);
@@ -17533,6 +17573,7 @@ function tickDoorLeaves(dt){
     }
   }
   if(doorGesture && (doorGesture.time+=dt)>=doorGesture.duration)doorGesture=null;
+  closeResidentDoors();
 }
 function resetWinterDoors(opened){
   doorGesture=null;
@@ -24334,8 +24375,9 @@ function winterStepLength(e,running,speed){
   const scale=e.shoreChild ? .73 : 1;
   // Distances in the same world units as the 26-unit coat, scaled for children.
   if(e===P && bodyGrip?.phase==='pull')return clamp(speed/3.7,9,17);
-  const maxStride=e.crouch ? 12 : running ? 21 : 15;
-  const cadence=e.crouch ? 2.6 : running ? 4.1 : 3.1;
+  // Взрослый шагает пешком на 22 и бегом на 30: около 2,7 и 3,5 шага в секунду.
+  const maxStride=e.crouch ? 12 : running ? 30 : 22;
+  const cadence=e.crouch ? 2.6 : running ? 3.5 : 2.7;
   const shortest=maxStride*.53*(1-.23*snowAtBoots(e));
   return clamp(speed*Math.sqrt(scale)/cadence,shortest*scale,maxStride*scale);
 }
@@ -24344,7 +24386,9 @@ function winterBootRest(sign,low){return 5.5+sign*.95*(1-low)+.6*low;}
 // на пройденный телом путь, поэтому вынос ноги вперёд ограничен краем пальто:
 // длинный шаг даёт короткую опору, а не ногу из-под полы.
 function winterStance(g){
-  const halfStride=g.stepReach??10,maxReach=4.2-.5*g.run-.8*g.low-.4*Math.abs(g.side||0)-.5*(g.powder||0);
+  // Короткая опора длинного шага чуть перекатывает пятку вперёд при постановке,
+  // поэтому край пальто наступает раньше.
+  const halfStride=g.stepReach??10,maxReach=3.95-.5*g.run-.8*g.low-.4*Math.abs(g.side||0)-.5*(g.powder||0);
   return Math.min(.74-.20*g.run+.10*g.low,maxReach/halfStride);
 }
 function winterFoot(g,sign,cycle=g.cycle){
@@ -24383,8 +24427,11 @@ function pinWinterSole(e,g,foot,shift,sway){
   const [u,v]=localVector(e,(contact.x-e.x)/scale-(sway?.dx||0),
     (contact.y-e.y)/scale-(sway?.dy||0));
   const x=u/k-shift,y=v/k;
-  const release=Math.max(foot[2]*2,(Math.abs(angD(e.ang,contact.ang))-.36)/.45,
-    Math.hypot(x-foot[0],y-foot[1])/2.1,(g.cycle/Math.PI-contact.n-.84)/.16);
+  // Ступня стоит, пока тело поворачивается над ней, и отпускается, когда
+  // поднимается, когда нога дотягивается до края пальто.
+  const release=Math.max(foot[2]*2,(Math.abs(angD(e.ang,contact.ang))-.7)/.45,
+    Math.hypot(x-foot[0],y-foot[1])/14,(Math.hypot(x,y)-9.6)/1,
+    (g.cycle/Math.PI-contact.n-.84)/.16);
   const hold=1-groundEase(release);
   foot[0]=lerp(foot[0],x,hold);foot[1]=lerp(foot[1],y,hold);
 }
