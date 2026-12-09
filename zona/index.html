@@ -3371,7 +3371,8 @@ function sightLine(a,b){
 }
 function seesActor(observer, target, openRay=false) {
   if (!sightLine(observer, target)) return false;
-  if(!openRay && observer.kind==='human' && !clearNPCShot(observer,target,true))return false;
+  // A standing figure shows over a table or a bench; crouching behind one hides it.
+  if(!openRay && observer.kind==='human' && !clearNPCShot(observer,target,target.crouch?true:'witness'))return false;
   if (!target.crouch) return true;
   const dx = observer.x - target.x, dy = observer.y - target.y, d = Math.hypot(dx, dy);
   return !d || rayFence(target.x, target.y, dx / d, dy / d, 0, Math.min(d, FENCE_REACH)) === Infinity;
@@ -4397,7 +4398,7 @@ function update(dt) {
   for (let i = crows.length - 1; i >= 0; i--) { const c = crows[i]; c.x += c.vx * dt; c.y += c.vy * dt; c.ph += dt * 9;
     if(c.caller && (c.callIn-=dt)<=0){
       c.caller=false;
-      play('crow',c.x,c.y,sheltered(P.x,P.y) ? .09 : .38);
+      play('crow',c.x,c.y,heroIndoors() ? .05 : .38);
     }
     if (Math.abs(c.x - P.x) > 1100) crows.splice(i, 1); }
   // тела исчезают через двое суток
@@ -4742,6 +4743,22 @@ canopyWindow.width = canopyWindow.height = 64;
   fade.addColorStop(1, 'transparent');
   g.fillStyle = fade; g.fillRect(0, 0, 64, 64);
 }
+// Under a crown the branches part unevenly around the figure: a ragged, dappled gap
+// with twigs left across it, not a clean round hole of bright snow.
+const canopyGap = document.createElement('canvas');
+canopyGap.width = canopyGap.height = 128;
+{
+  const g = canopyGap.getContext('2d');
+  let seed = 7193;
+  const rand = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  for (let i = 0; i < 340; i++) {
+    const r = 58 * Math.sqrt(rand()), a = rand() * Math.PI * 2, x = 64 + Math.cos(a) * r, y = 64 + Math.sin(a) * r;
+    const size = 5 + rand() * 10, k = 1 - r / 58;
+    const blob = g.createRadialGradient(x, y, 0, x, y, size);
+    blob.addColorStop(0, `rgba(0,0,0,${.27 * k ** .7})`); blob.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = blob; g.beginPath(); g.ellipse(x, y, size, size * (.45 + rand() * .5), a, 0, Math.PI * 2); g.fill();
+  }
+}
 let canopyCompanion = null;
 const nearCrown = document.createElement('canvas'), nearCtx = nearCrown.getContext('2d');
 function drawAutumnCrown(sprite, x, y, w, h) {
@@ -4761,8 +4778,9 @@ function drawAutumnCrown(sprite, x, y, w, h) {
   nearCtx.globalCompositeOperation = 'copy'; nearCtx.drawImage(sprite, 0, 0);
   nearCtx.globalCompositeOperation = 'destination-out';
   const kx = sprite.width / w, ky = sprite.height / h;
-  if (nearNpc) nearCtx.drawImage(canopyWindow,(e.x-radius-left)*kx,(e.y-radius-top)*ky,radius*2*kx,radius*2*ky);
-  if (nearPlayer) nearCtx.drawImage(canopyWindow, (P.x - radius - left) * kx, (P.y - radius - top) * ky, radius * 2 * kx, radius * 2 * ky);
+  const gap = radius * 1.15;
+  if (nearNpc) nearCtx.drawImage(canopyGap,(e.x-gap-left)*kx,(e.y-gap-top)*ky,gap*2*kx,gap*2*ky);
+  if (nearPlayer) nearCtx.drawImage(canopyGap, (P.x - gap - left) * kx, (P.y - gap - top) * ky, gap * 2 * kx, gap * 2 * ky);
   ctx.drawImage(nearCrown, left, top, w, h);
 }
 
@@ -4783,9 +4801,44 @@ shadowStamp.width = shadowStamp.height = 64;
 }
 function groundShadow(g, x, y, rx, ry, angle, length) {
   if (!SHADOWS) return;
-  length *= .3 + .7 * cloudSun(x, y);   // под облаком тень короче: остаётся пятно под ногами
-  g.save(); g.translate(x + SUN_DX * length, y + SUN_DY * length); g.rotate(angle);
+  const sun = cloudSun(x, y);
+  length *= .3 + .7 * sun;   // под облаком тень короче: остаётся пятно под ногами
+  g.save(); g.globalAlpha *= .5 + .5 * sun;   // в пасмурный день тень еле видна
+  g.translate(x + SUN_DX * length, y + SUN_DY * length); g.rotate(angle);
   g.drawImage(shadowStamp, -rx, -ry, rx * 2, ry * 2); g.restore();
+}
+// Тень стоящего человека на снегу: ноги, корпус с руками и голова, вытянутые от солнца.
+// Два силуэта: ноги вместе и в шаге. Края мягкие, как от низкого зимнего солнца.
+const figureShadows = [0, 1].map(stride => {
+  const raw = document.createElement('canvas'); raw.width = 96; raw.height = 32;
+  const g = raw.getContext('2d'); g.fillStyle = '#0e121a'; g.lineCap = 'round';
+  const limb = (x0, y0, x1, y1, w) => { g.lineWidth = w; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.strokeStyle = '#0e121a'; g.stroke(); };
+  const spread = stride ? 6.5 : 2.6;
+  limb(6, 16 - spread, 40, 13.6, 5.6); limb(6, 16 + spread, 40, 18.4, 5.6);
+  g.beginPath(); g.ellipse(53, 16, 15, 8.6, 0, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.ellipse(62, 16, 7, 10.6, 0, 0, Math.PI * 2); g.fill();
+  limb(66, 5.6, 43 + stride * 3, 4.4 - stride, 3.6); limb(66, 26.4, 43 - stride * 3, 27.6 + stride, 3.6);
+  limb(66, 16, 74, 16, 4.5);
+  g.beginPath(); g.arc(79, 16, 6.6, 0, Math.PI * 2); g.fill();
+  const soft = document.createElement('canvas'); soft.width = 96; soft.height = 32;
+  const s = soft.getContext('2d'); s.filter = 'blur(1.3px)'; s.drawImage(raw, 0, 0);
+  return soft;
+});
+// Солнечная тень фигуры и пятно под ногами. На солнце тень длинная и чёткая,
+// под облаком и в пасмурный день остаётся только мягкое пятно под ногами.
+function figureSunShadow(e, height, snow) {
+  const sun = cloudSun(e.x, e.y), day = clamp(1 - darkness() / .5, 0, 1);
+  const cast = sun * day, length = 34 * (.42 + .58 * height);
+  ctx.save(); ctx.rotate(Math.atan2(SUN_DY, SUN_DX));
+  const base = ctx.globalAlpha;
+  if (cast > .02) {
+    const gait = gaitOf(e), stride = gait.moving && gait.phase % 2 === 0 ? 1 : 0;
+    ctx.globalAlpha = base * cast * (.6 - .2 * snow);
+    ctx.drawImage(figureShadows[stride], -3, -8, length + 3, 16);
+  }
+  ctx.globalAlpha = base * (.42 + .2 * (1 - cast)) * (1 - .35 * snow);
+  ctx.drawImage(shadowStamp, -11, -9, 22 + 4 * cast, 18);
+  ctx.restore();
 }
 const FIRE_REACH = 72;   // днём костёр светит пятном поменьше, как в референсе
 const figureC = document.createElement('canvas');
@@ -4799,16 +4852,21 @@ function drawLitHuman(e) {
     ctx.save();
     if(SHADOWS){
       const snow=snowAtBoots(e),room=winterFloor(e.x,e.y);
-      const dir=landing?Math.atan2(-landing.y,-landing.x):Math.atan2(SUN_DY,SUN_DX);
-      const reach=(room?2+5*(landing?.amount||0):8*(.3+.7*cloudSun(e.x,e.y)))*(.55+.45*height);
       const searching=e===P && heroMove?.find && heroActionPose();
       const lean=searching?.findContact?searching.shift*.85:0;
       const facing=e.ang+(searching?.turn||0);
-      ctx.translate(e.x+Math.cos(facing)*lean,e.y+Math.sin(facing)*lean-snow*2.6);ctx.rotate(dir);
-      ctx.globalAlpha*=.63-.25*snow;
-      ctx.drawImage(shadowStamp,-10,-10,20+reach*2,20);
-      ctx.drawImage(shadowStamp,-11,-10,22,20);
-    }else groundShadow(ctx,e.x,e.y,14+3*height,9,Math.atan2(SUN_DY,SUN_DX),4+4*height);ctx.restore();
+      ctx.translate(e.x+Math.cos(facing)*lean,e.y+Math.sin(facing)*lean-snow*2.6);
+      if(!room && !landing)figureSunShadow(e,height,snow);
+      else{
+        // Indoors and under a lamp the light comes from the room or the lamp, not the sky.
+        const reach=(room?2+5*(landing?.amount||0):8*(.3+.7*cloudSun(e.x,e.y)))*(.55+.45*height);
+        ctx.rotate(landing?Math.atan2(-landing.y,-landing.x):Math.atan2(SUN_DY,SUN_DX));
+        ctx.globalAlpha*=.63-.25*snow;
+        ctx.drawImage(shadowStamp,-10,-10,20+reach*2,20);
+        ctx.drawImage(shadowStamp,-11,-10,22,20);
+      }
+    }else groundShadow(ctx,e.x,e.y,14+3*height,9,Math.atan2(SUN_DY,SUN_DX),4+4*height);
+    ctx.restore();
   }
   const fire=WORLD_FIRES.find(f=>fireLit(f) && Math.abs(e.x-f.x)<FIRE_REACH && Math.abs(e.y-f.y)<FIRE_REACH);
   const wet=0;
@@ -5316,7 +5374,14 @@ function render() {
     if(underEave)showUnderEave();
     if(perspective)for(const p of h.passages||[]){
       if(p.kind==='gap' || (cam.x-p.x)*p.nx+(cam.y+residenceTilt-p.y)*p.ny<=0)continue;
-      ctx.globalAlpha=h.a;paintLitDoorway(ctx,p,false);paintOpenLeaf(ctx,{passage:p});
+      // The leaves and jambs stand below the eave: the roof hides whatever of them lies under it.
+      ctx.save();
+      if(ART){
+        const k=roofLift(h),[rx,ry]=h.residenceWalls?residencePoint(h.x*T,h.y*T,k):roofPoint(h.x*T-3,h.y*T-3,k);
+        const pad=h.residenceWalls?0:6;
+        ctx.beginPath();ctx.rect(rx-4e3,ry-4e3,8e3,8e3);ctx.rect(rx,ry,(h.w*T+pad)*(1+k),(h.h*T+pad)*(1+k));ctx.clip('evenodd');
+      }
+      ctx.globalAlpha=h.a;paintLitDoorway(ctx,p,false);paintOpenLeaf(ctx,{passage:p});ctx.restore();
       ctx.globalAlpha=1;doorwayActors(p);
       // Restore the foreground actor only on the approach side of the door.
       if(underEave && distanceToThreshold(p,P)>0 && Math.abs(alongThreshold(p,P))<p.width/2+36)showUnderEave();
@@ -5470,6 +5535,8 @@ const WXT = {
 };
 for (let i = 0; i < 7; i++) WX.clouds.push({ x: rnd(0, WW), y: rnd(0, WH), r: rnd(350, 700) });
 const sheltered = (x, y) => HOUSES.some(h => x > h.x*T && x < (h.x+h.w)*T && y > h.y*T && y < (h.y+h.h)*T);
+// Герой в помещении: внутри дома на земле или на этаже, который лежит отдельно от карты.
+const heroIndoors = () => sheltered(P.x, P.y) || !!winterFloor(P.x, P.y);
 
 const CALL = {
   loner: { combat: ['Вот он!', 'Вижу его!', 'Стой, стрелять буду!'], reload: ['Перезаряжаюсь!', 'Пустой, прикрой!'], hurt: ['Зацепило!', 'Ах ты ж...', 'Ранен!'],
@@ -6806,6 +6873,35 @@ function g7Muzzle(e, ang) {
   }
   return tip;
 }
+// ТОЗ-34 сверху: приклад, колодка, ствол с планкой и деревянное цевьё.
+// Ствол переламывается у колодки (paintTiltedShotgun), цевьё уходит вместе с ним.
+let toz34Art=null;
+function toz34Sprite(){
+  if(toz34Art)return toz34Art;
+  const k=8,L=23/(1-.31),c=document.createElement('canvas');c.width=Math.round(3.5*k);c.height=Math.round(L*k);
+  const g=c.getContext("2d"),m=c.width/2;
+  const wood=(y0,y1,w0,w1,r)=>{g.beginPath();g.moveTo(m-w0*k/2,y0*k);g.lineTo(m+w0*k/2,y0*k);g.lineTo(m+w1*k/2,y1*k-r);
+    g.quadraticCurveTo(m+w1*k/2,y1*k,m,y1*k);g.quadraticCurveTo(m-w1*k/2,y1*k,m-w1*k/2,y1*k-r);g.closePath();};
+  const grain=(y0,y1,w)=>{const gr=g.createLinearGradient(m-w*k/2,0,m+w*k/2,0);
+    gr.addColorStop(0,'#3e2a1b');gr.addColorStop(.3,'#6e4b30');gr.addColorStop(.55,'#7a5437');gr.addColorStop(1,'#33231a');return gr;};
+  // Приклад и шейка.
+  g.fillStyle=grain(0,10,3.3);g.beginPath();g.moveTo(m-1.6*k,.35*k);g.lineTo(m+1.6*k,.35*k);g.lineTo(m+.95*k,8.4*k);g.lineTo(m+.8*k,10.7*k);
+  g.lineTo(m-.8*k,10.7*k);g.lineTo(m-.95*k,8.4*k);g.closePath();g.fill();
+  g.strokeStyle='rgba(30,18,10,.35)';g.lineWidth=.6;for(let i=0;i<5;i++){g.beginPath();g.moveTo(m-1.1*k+i*.5*k,.8*k);g.lineTo(m-.5*k+i*.25*k,8*k);g.stroke();}
+  g.fillStyle='#1d1b1a';g.fillRect(m-1.62*k,0,3.24*k,.45*k);
+  // Колодка.
+  const rc=g.createLinearGradient(m-1.3*k,0,m+1.3*k,0);rc.addColorStop(0,'#2a2b2b');rc.addColorStop(.35,'#6c6e6c');rc.addColorStop(.6,'#4a4c4b');rc.addColorStop(1,'#202121');
+  g.fillStyle=rc;g.fillRect(m-1.25*k,10.5*k,2.5*k,3.9*k);g.fillStyle='rgba(0,0,0,.35)';g.fillRect(m-1.25*k,14.2*k,2.5*k,.25*k);
+  // Цевьё под стволом.
+  g.fillStyle=grain(15,22,2.4);wood(14.9,22.4,2.35,2,.9*k);g.fill();
+  g.fillStyle='rgba(20,12,6,.3)';for(let y=16;y<21.5;y+=.55)g.fillRect(m-1.1*k,y*k,2.2*k,.18*k);
+  // Ствол с прицельной планкой.
+  const br=g.createLinearGradient(m-.9*k,0,m+.9*k,0);br.addColorStop(0,'#151617');br.addColorStop(.4,'#3c3f41');br.addColorStop(.6,'#2a2c2e');br.addColorStop(1,'#111213');
+  g.fillStyle=br;g.fillRect(m-.9*k,14.3*k,1.8*k,(L-14.3)*k);
+  g.fillStyle='#686c6c';g.fillRect(m-.14*k,14.4*k,.28*k,(L-14.8)*k);
+  g.fillStyle="#0a0a0a";g.fillRect(m-.9*k,(L-.35)*k,1.8*k,.35*k);
+  return toz34Art=c;
+}
 /* слой оружия: рукоять в main, ствол вдоль +y до muzzle. Тот же объект w, что и для дула */
 const heldSpriteTints=new WeakMap();
 function heldSpriteTint(sprite){
@@ -6828,7 +6924,7 @@ function drawWeaponLocal(c2, w) {
 function paintHeldSprite(c2,w) {
   const W = w.W, x = w.main[0], y = w.main[1];
   {
-    const shape = HELD_SPRITES[w.id], sprite = packImage(shape.file);
+    const shape = HELD_SPRITES[w.id], sprite = packImage(shape.file) || (w.id==='w_toz34' ? toz34Sprite() : null);
     if (sprite) {
       const length = W.toss ? 6.4 : W.len / (1-shape.grip);
       const image=heldSpriteTint(sprite);
@@ -8770,6 +8866,8 @@ function playRecording(name,volume,x,y,delay=0){
     filter.frequency.value=Math.min(filter.frequency.value,3600);
     filter.Q.value=-3;
   }
+  // Птицы снаружи из комнаты слышны глухо, через стены и окна.
+  if(name==='crow' && heroIndoors()){filter.frequency.value=Math.min(filter.frequency.value,520);filter.Q.value=.4;}
   gain.gain.value=entry[0]*volume*(name==='crow'?soundPrefs.nature:1);
   src.connect(filter);filter.connect(gain);
   const stereo=AC.createStereoPanner?.();
@@ -12327,33 +12425,38 @@ function cloudDrift(){
   return [k*.93,k*.36];
 }
 function skyThreshold(cover){return .79-.56*cover;}
-// 1 — точка на солнце, 0 — в тени облака.
+// 1 — точка на солнце, 0 — в тени облака. Сплошная облачность закрывает солнце
+// везде одинаково: пятен солнца в пасмурный день нет.
 function cloudSun(x,y){
   const cover=skyNow();
   if(cover<.03)return 1;
-  if(cover>.97)return 0;
+  if(cover>.88)return 0;
   const [dx,dy]=cloudDrift(),u=x-dx,v=y-dy;
   const n=.62*vnoise(u,v*1.4,700)+.38*vnoise(u*1.3+917,v,260),th=skyThreshold(cover);
   const k=clamp((th+.05-n)/.1,0,1);
-  return k*k*(3-2*k);
+  return k*k*(3-2*k)*clamp((.88-cover)/.1,0,1);
 }
+// Рассеянный свет пасмурного дня оставляет от предметов еле заметную тень.
+function shadowFloor(cover=skyNow()){return cover>.97?.07:.15;}
 // Маска солнца на крупной сетке, выровненной по миру: её растягивают на кадр.
-const skyCell=32,skyMask={sun:winterCanvas(1,1),shade:winterCanvas(1,1),key:''};
+const skyCell=32,skyMask={sun:winterCanvas(1,1),shade:winterCanvas(1,1),warm:winterCanvas(1,1),key:''};
 function skyMaskFor(vx,vy,vw,vh){
   const gx=Math.floor(vx/skyCell)-1,gy=Math.floor(vy/skyCell)-1;
   const cols=Math.ceil(vw/skyCell)+3,rows=Math.ceil(vh/skyCell)+3;
-  const key=[gx,gy,cols,rows,environmentTime,S.min].join();
+  const key=[gx,gy,cols,rows,environmentTime,S.min,skyNow()].join();
   if(skyMask.key!==key){
     skyMask.key=key;
-    for(const c of [skyMask.sun,skyMask.shade])if(c.width!==cols || c.height!==rows){c.width=cols;c.height=rows;}
-    const sg=skyMask.sun.getContext('2d'),hg=skyMask.shade.getContext('2d');
-    const sun=sg.createImageData(cols,rows),shade=hg.createImageData(cols,rows);
+    for(const c of [skyMask.sun,skyMask.shade,skyMask.warm])if(c.width!==cols || c.height!==rows){c.width=cols;c.height=rows;}
+    const sg=skyMask.sun.getContext('2d'),hg=skyMask.shade.getContext('2d'),wg=skyMask.warm.getContext('2d');
+    const sun=sg.createImageData(cols,rows),shade=hg.createImageData(cols,rows),warm=wg.createImageData(cols,rows);
+    const floor=shadowFloor();
     for(let j=0;j<rows;j++)for(let i=0;i<cols;i++){
       const s=cloudSun((gx+i+.5)*skyCell,(gy+j+.5)*skyCell),p=(j*cols+i)*4;
-      sun.data[p+3]=Math.round(255*s);
+      sun.data[p+3]=Math.round(255*(floor+(1-floor)*s));
+      warm.data[p]=255;warm.data[p+1]=234;warm.data[p+2]=204;warm.data[p+3]=Math.round(255*s);
       shade.data[p]=58;shade.data[p+1]=70;shade.data[p+2]=86;shade.data[p+3]=Math.round(255*(1-s));
     }
-    sg.putImageData(sun,0,0);hg.putImageData(shade,0,0);
+    sg.putImageData(sun,0,0);hg.putImageData(shade,0,0);wg.putImageData(warm,0,0);
   }
   // Ячейка покрывает квадрат вокруг своей точки: картинку сдвигаем на полклетки.
   return {x:(gx+.5)*skyCell-skyCell/2,y:(gy+.5)*skyCell-skyCell/2,w:cols*skyCell,h:rows*skyCell};
@@ -12364,8 +12467,7 @@ function skyMaskFor(vx,vy,vw,vh){
 const castShadeC=winterCanvas(1,1);
 function drawCastShadows(g,vx,vy,vw,vh){
   if(!SHADOWS)return;
-  const cover=skyNow();
-  if(cover>.97)return;
+  const cover=skyNow(),day=clamp(1-darkness()/.5,0,1);
   const clear=cover<.03;
   let target=g;
   if(!clear){
@@ -12379,22 +12481,37 @@ function drawCastShadows(g,vx,vy,vw,vh){
     for(let i=Math.floor(vx/atlasChunk);i<Math.ceil((vx+vw)/atlasChunk);i++){
       const c=atlasChunks.get(i+','+j);
       // Без запаса в один пиксель: на стыке кусков тень не ложится дважды.
-      if(c?.shadow)target.drawImage(c.shadow,0,0,atlasChunk/2,atlasChunk/2,i*atlasChunk,j*atlasChunk,atlasChunk,atlasChunk);
+      if(!c?.shadow)continue;
+      target.drawImage(c.shadow,0,0,atlasChunk/2,atlasChunk/2,i*atlasChunk,j*atlasChunk,atlasChunk,atlasChunk);
+      // Under a clear sky the shadows are deep and crisp.
+      if(clear && day>0){target.save();target.globalAlpha=.45*day;target.drawImage(c.shadow,0,0,atlasChunk/2,atlasChunk/2,i*atlasChunk,j*atlasChunk,atlasChunk,atlasChunk);target.restore();}
     }
   if(clear)return;
   const m=skyMaskFor(vx,vy,vw,vh);
   target.save();target.globalCompositeOperation='destination-in';
   target.drawImage(skyMask.sun,m.x,m.y,m.w,m.h);target.restore();
   g.drawImage(castShadeC,vx,vy,castShadeC.width*2,castShadeC.height*2);
+  // Patches of sun between the clouds get the same depth as a clear day.
+  const open=clamp((.88-cover)/.4,0,1)*day;
+  if(open>0){g.save();g.globalAlpha=.45*open;g.drawImage(castShadeC,vx,vy,castShadeC.width*2,castShadeC.height*2);g.restore();}
 }
 // Тени облаков на земле, крышах и людях; в пасмурный день — ровный серый день.
 function drawSkyShade(vx,vy,vw,vh){
   if(winterFloor(P.x,P.y))return;
   const day=clamp(1-darkness()/.5,0,1),cover=skyNow();
-  if(!day || cover<.03)return;
+  if(!day)return;
+  ctx.save();
+  if(cover<.03){
+    // Direct winter sun: warm light on snow, a little more contrast.
+    ctx.globalCompositeOperation='soft-light';ctx.globalAlpha=.2*day;
+    ctx.fillStyle='rgb(255,234,204)';ctx.fillRect(vx,vy,vw,vh);ctx.restore();return;
+  }
   const m=skyMaskFor(vx,vy,vw,vh);
-  ctx.save();ctx.globalAlpha=.19*day;
-  ctx.drawImage(skyMask.shade,m.x,m.y,m.w,m.h);ctx.restore();
+  // Under a cloud the light is flat and grey; an overcast day has no sunny patches.
+  ctx.globalAlpha=(.19+.09*clamp((cover-.45)/.45,0,1))*day;
+  ctx.drawImage(skyMask.shade,m.x,m.y,m.w,m.h);
+  ctx.globalCompositeOperation='soft-light';ctx.globalAlpha=.2*day;
+  ctx.drawImage(skyMask.warm,m.x,m.y,m.w,m.h);ctx.restore();
 }
 
 let layingFire=null;
@@ -13749,7 +13866,7 @@ function changeFieldWeather(mode){
   }
   if(mode==='auto')delete S.flags.testWeather;
   else S.flags.testWeather={mode,until:S.min+60};
-  s.until=Math.max(s.until||0,S.min+60);
+  s.until=Math.max(s.until||0,S.min+60);skyNowAt=null;
   return mode==='auto'?'Восстановлен календарь погоды.':(snowfallTypes[mode]||skyTypes[mode]||skyTypes.clear).label+' на один игровой час.';
 }
 function summonFieldAnimal(species){
@@ -14153,6 +14270,11 @@ const lifePlaces={
   [lifeFlat]:{facts:['В Берёзках жилая только Пятиэтажка. Остальные корпуса брошены — по пустым квартирам ещё кое-что лежит, а в жилом без спросу ничего не бери.',
     'У Тамары на первом этаже лавка: еда, бинты, термосы. Михалыч оружие чинит, если попросить.',
     'К югу от Берёзок в лесу волки ходят. К ограде не подходят, а в лес один не суйся.'],
+    own:['У нас в Берёзках жилая только Пятиэтажка. Остальные корпуса брошены — по пустым квартирам ещё кое-что лежит, а в жилом без спросу ничего не бери.',
+    'У Тамары на первом этаже лавка: еда, бинты, термосы. Михалыч оружие чинит, если попросить.',
+    'К югу от нас в лесу волки ходят. К ограде не подходят, а в лес один не суйся.'],
+    by:{tamara:[1,'У меня на первом этаже лавка: еда, бинты, термосы. А Михалыч оружие чинит, если попросить.'],
+      mihalych:[1,'У Тамары на первом этаже лавка: еда, бинты, термосы. А я оружие чиню, если попросишь.']},
     back:'Ну вот ты и дома. Тут хоть стены свои.'},
   'Сотый километр':{facts:['Сотый километр — старая станция. Через пути перекинут пешеходный мост: по нему к озеру и рыбакам короче всего.',
     'Мимо станции дорога на юг, к базе. Чужие на ней иногда встают на ночлег. Увидишь дым — думай, прежде чем подходить.'],
@@ -14162,9 +14284,19 @@ const lifePlaces={
     back:'По льду ходил? И не упал ни разу? Повезло.'},
   [lifeLake]:{facts:['Рыбацкий посёлок у озера. Староста там Лука, торгует Яков. Народ тихий, но по-людски примут.',
     'В посёлке рыбой живут: лунки, сети, лодки вмёрзшие у берега. Вера там любую одёжку зашьёт.'],
+    own:['Посёлок наш рыбацкий, тихий. Староста у нас Лука, торгует Яков. Кто по-людски пришёл, того и мы по-людски примем.',
+    'Рыбой живём: лунки, сети, лодки вон у берега вмёрзли. Вера любую одёжку зашьёт, если порвал.'],
+    by:{shoreSeller:[0,'Посёлок наш рыбацкий, тихий. Староста у нас Лука, а торгую я. Кто по-людски пришёл, того и мы по-людски примем.'],
+      housekeeper:[1,'Рыбой живём: лунки, сети, лодки вон у берега вмёрзли. А я любую одёжку зашью, если порвал.']},
+    chief:['Посёлок наш рыбацкий, тихий. Я тут староста, торгует Яков. Кто по-людски пришёл, того и мы по-людски примем.',
+    'Рыбой живём: лунки, сети, лодки вон у берега вмёрзли. Вера любую одёжку зашьёт, если порвал.'],
     back:'У рыбаков был? Как они там, не голодают?'},
   [lifeBase]:{facts:['На юге разрушенная военная база. Там Сопротивление стоит. Через КПП пускают, если по делу.',
     'На базе свой техник — пластины в куртки ставит. И медик есть, и торговец. Цены военные, кусаются.'],
+    own:['Мы на старой военной базе стоим, Сопротивление. Чужих через КПП пускаем, если по делу.',
+    'У нас свой техник — пластины в куртки ставит. И медик есть, и торговец. Цены военные, кусаются.'],
+    chief:['Это наша база. Сопротивление здесь стоит, и командую им я. Через КПП пускаем, если по делу.',
+    'У нас свой техник — пластины в куртки ставит. Медик есть, торговец тоже. Цены военные, не обессудь.'],
     back:'На базе был? Сопротивление видел? И как они, держатся?'},
   'Охотничья вышка':{facts:['На западе охотничья вышка. С неё далеко видно, охотники с неё зверя высматривают.',
     'Возле вышки волчья стая ходит. Охотника там чуть не загрызли. Один туда не ходи, а пойдёшь — держи огонь под рукой: зверь огня боится.'],
@@ -14196,8 +14328,11 @@ function lifePlaceTopic(e){
   if(!sites.length)return null;
   const centre=lifeSite(home);
   sites.sort((a,b)=>{const p=lifeSite(a),q=lifeSite(b);return Math.hypot(p[1]-centre[1],p[2]-centre[2])-Math.hypot(q[1]-centre[1],q[2]-centre[2]);});
-  const site=sites[0],k=known[site]?.n||0;
-  return {site,line:(site===home?'':lifeWay(home,site))+lifePlaces[site].facts[k],done:()=>{
+  const site=sites[0],k=known[site]?.n||0,place=lifePlaces[site];
+  // О своём доме житель говорит «у нас», старший — от первого лица.
+  const facts=site!==home?place.facts:(lifeKind(e)==='leader'&&place.chief)||place.own||place.facts;
+  const mine=site===home&&place.by?.[e.sid],fact=mine&&mine[0]===k?mine[1]:facts[k];
+  return {site,line:(site===home?'':lifeWay(home,site))+fact,done:()=>{
     known[site]={n:k+1,at:S.min};(lifeMem(e).places||={})[site]=S.min;}};
 }
 // Где герой побывал — для вопроса «Дошёл?».
@@ -14991,6 +15126,8 @@ const gunrunnerStops=[
 ];
 const gunrunnerTiming={slot:300,camp:240,restock:2*1440,grudge:3*1440,spawn:62*T,leave:84*T};
 let gunrunnerFire=null,gunrunnerLoaded=false;
+// Погашенные костры Сыча: угли и зола лежат, пока герой рядом.
+const gunrunnerAshes=[];
 // Цена за патрон: дороже, чем 9×18 у торговцев посёлка, но без наценки за риск на стволы.
 const gunrunnerAmmoPrice={a9:9,a12:15};
 function gunrunnerState(){
@@ -15035,6 +15172,7 @@ function gunrunnerStock(e){
 }
 function spawnGunrunner(camp,state){
   const fire={x:camp.x,y:camp.y,field:true,npcCamp:true,flame:S.min+9999,embers:S.min+9999,fuelSpan:60};
+  for(let i=gunrunnerAshes.length-1;i>=0;i--)if(dE(gunrunnerAshes[i],camp)<40){gunrunnerDropFire(gunrunnerAshes[i]);gunrunnerAshes.splice(i,1);}
   WORLD_FIRES.push(fire);gunrunnerFire=fire;
   const e=mkHuman({sid:'gunrunner',name:'Сыч',fac:'loner',x:(camp.x+24)/T,y:(camp.y+3)/T,wpn:'w_toz34',ang:Math.PI});
   Object.assign(e,{gunrunner:true,inv:state.inv,guns:state.guns,money:state.money,fireRef:fire,home:{x:e.x,y:e.y},hp:110,maxhp:110});
@@ -15042,14 +15180,28 @@ function spawnGunrunner(camp,state){
 }
 function removeGunrunner(e){
   if(e){const state=gunrunnerState();state.money=e.money;const i=ents.indexOf(e);if(i>=0)ents.splice(i,1);}
-  if(gunrunnerFire){const j=WORLD_FIRES.indexOf(gunrunnerFire);if(j>=0)WORLD_FIRES.splice(j,1);gunrunnerFire=null;}
+  // Костёр не исчезает на глазах: он гаснет и остаётся золой, пока герой поблизости.
+  const fire=gunrunnerFire;gunrunnerFire=null;
+  if(fire){
+    if(dE(P,fire)<gunrunnerTiming.leave){fire.flame=Math.min(fire.flame,S.min);fire.embers=Math.min(fire.embers,S.min+30);gunrunnerAshes.push(fire);}
+    else gunrunnerDropFire(fire);
+  }
   if(S.flags.angry)delete S.flags.angry.gunrunner;
+}
+function gunrunnerDropFire(fire){const j=WORLD_FIRES.indexOf(fire);if(j>=0)WORLD_FIRES.splice(j,1);}
+function sweepGunrunnerAshes(){
+  for(let i=gunrunnerAshes.length-1;i>=0;i--){
+    const f=gunrunnerAshes[i];
+    if(WORLD_FIRES.includes(f) && dE(P,f)<gunrunnerTiming.leave)continue;
+    gunrunnerDropFire(f);gunrunnerAshes.splice(i,1);
+  }
 }
 // Called on load: the live actor is rebuilt from the schedule on the next tick.
 function restoreGunrunner(){
-  gunrunnerFire=null;gunrunnerLoaded=true;
+  gunrunnerFire=null;gunrunnerLoaded=true;gunrunnerAshes.length=0;
 }
 function tickGunrunner(){
+  sweepGunrunnerAshes();
   // His last fire burns down where he fell; the camp is not rebuilt.
   if(S.dead.gunrunner){if(gunrunnerFire && !(gunrunnerFire.embers>S.min && dE(P,gunrunnerFire)<gunrunnerTiming.leave))removeGunrunner(null);return;}
   const state=gunrunnerState(),slot=gunrunnerSlot(),e=ents.find(o=>o.gunrunner && o.alive);
@@ -15061,8 +15213,9 @@ function tickGunrunner(){
     if(e.fleeing)return;
     if(storm){if(seen)sayLine(e,'Метель идёт. Сворачиваюсь, пережду в другом месте.');startGunrunnerLeave(e,false);return;}
     if(!slot.camping || slot.n!==e.slot){
-      // Time to move on: he packs up and walks off rather than vanishing in front of the player.
-      if(seen){startGunrunnerLeave(e,false);return;}
+      // Time to move on: he packs up and walks off rather than vanishing near the player,
+      // even when a tree or a wall hides him for a moment.
+      if(seen || dE(e,P)<40*T){if(seen)sayLine(e,'Всё, пора мне. Бывай.');startGunrunnerLeave(e,false);return;}
       removeGunrunner(e);return;
     }
     if(dE(e,P)>gunrunnerTiming.leave && !seen)removeGunrunner(e);
@@ -15078,7 +15231,7 @@ function tickGunrunner(){
 }
 function startGunrunnerLeave(e,hurt){
   const state=gunrunnerState();
-  state.goneSlot=gunrunnerSlot().n;
+  state.goneSlot=e.slot??gunrunnerSlot().n;
   if(hurt)state.grudgeUntil=S.min+gunrunnerTiming.grudge;
   const away=Math.atan2(e.y-P.y,e.x-P.x);
   e.fleeing={x:e.x+Math.cos(away)*30*T,y:e.y+Math.sin(away)*30*T,speed:hurt?128:76};
@@ -17888,7 +18041,7 @@ function surfacePatterns(){
 function winterPaving(g,key,x,y,w,h){g.fillStyle=district.surface[key];g.fillRect(x,y,w,h);}
 function nearWinterRoute(x,y,buffer){
   for(const [i,route] of atlasRoutes.entries()){
-    const radius=buffer+(i===0?57:i===1?40:25);
+    const radius=buffer+(i===0?57:i===1?40:route===forestTrail?14:25);
     for(let j=1;j<route.length;j++){
       const [a,b]=route[j-1],[c,d]=route[j],ox=x-a*T,oy=y-b*T,dx=(c-a)*T,dy=(d-b)*T;
       const t=clamp((ox*dx+oy*dy)/(dx*dx+dy*dy||1),0,1);
@@ -18180,6 +18333,7 @@ function winterJunctions(){
 }
 function roadWidth(route,index){
   if(index<2)return index===0?108:72;
+  if(route===forestTrail)return 22;
   if(route===towerLane || route===woodpileSouth || route===woodpileTrack || route===iceFootpath || route===emptyBlockPath)return 29;
   return 44;
 }
@@ -18260,7 +18414,7 @@ function winterRoadBed(route,index){
   }
   const x=route.map(p=>p[0]*T),y=route.map(p=>p[1]*T);
   return {l:Math.min(...x)-width,r:Math.max(...x)+width,t:Math.min(...y)-width,b:Math.max(...y)+width,
-    footpath:route===woodpileTrack,bands:[1,.93,.81,.65].map(shoulder),tracks};
+    footpath:route===woodpileTrack?.42:route===forestTrail?.8:0,bands:[1,.93,.81,.65].map(shoulder),tracks};
 }
 
 // One continuous snow profile for a complete entrance. Both halves share the
@@ -22702,6 +22856,8 @@ function makeGarrisonTower(){
   const {x,y}=garrisonTower;
   for(const a of [-29,29])for(const b of [-28,28])interiorObject('towerFoot',x+a,y+b,6,6,{belowGarrison:true});
   raisedScenery.push({garrisonDeck:true,x,y,radius:170,depth:y+35});
+  // The cabin roof is drawn after the sentries on the deck (depth y+40), so they stand under it.
+  raisedScenery.push({garrisonRoof:true,x,y,radius:170,depth:y+45});
 }
 const compoundBays=new Map();
 function concreteBay(width,variant){
@@ -22742,17 +22898,40 @@ function paintGarrisonTower(g,mapView){
     steel([x1,y0,z-3],[x1,y1,z-3],4);
     steel([x0,y1,z-3],[x1,y1,z-3],4);
     const rows=Math.ceil((y1-y0)/6),pitch=(y1-y0)/rows;
-    for(let j=0;j<rows;j++)deck(x0,y0+j*pitch,z,x1-x0,pitch,lookoutBoard(j+5,false));
+    for(let j=0;j<rows;j++)deck(x0,y0+j*pitch,z,x1-x0,pitch,lookoutBoard(j+5,true));
+    if(!mapView)deckSnow(x0,y0,x1,y1,z,Math.round(x0*7+y0*13));
   }
   function rail(ax,ay,bx,by,z){
     steel([ax,ay,z-2],[ax,ay,z+16],1.8);
     steel([bx,by,z-2],[bx,by,z+16],1.8);
     steel([ax,ay,z+16],[bx,by,z+16],2.1);
     steel([ax,ay,z+7],[bx,by,z+7],1.2);
+    railSnow([ax,ay,z+16.8],[bx,by,z+16.8]);
+  }
+  // A thin crust of snow lies along every top rail and the open edges of the deck.
+  function railSnow(a,b){
+    const [u,v]=project(...a),[p,q]=project(...b);
+    beam(g,u,v,p,q,1.1,'#d5dde2a0');beam(g,u,v-.3,p,q-.3,.5,'#f2f5f690');
+  }
+  function deckSnow(x0,y0,x1,y1,z,seed){
+    const [u,v]=project(x0,y0,z),[right,bottom]=project(x1,y1,z),rand=mulberry32(seed);
+    g.save();g.beginPath();g.rect(u,v,right-u,bottom-v);g.clip();
+    // Snow banks against the rails in patches and is trodden away where the sentry walks.
+    for(let i=0;i<Math.ceil((bottom-v)/9);i++){
+      const left=rand()<.5,w=14+rand()*20;
+      g.globalAlpha=.22+rand()*.24;
+      g.drawImage(district.snowStamp,left?u-w*.45:right-w*.55,v+rand()*(bottom-v)-5,w,7+rand()*8);
+    }
+    for(let i=0;i<Math.ceil((right-u)/22);i++){
+      g.globalAlpha=.14+rand()*.16;
+      g.drawImage(district.snowStamp,u+rand()*(right-u)-12,v-3+rand()*4,22+rand()*18,6+rand()*5);
+    }
+    g.restore();
   }
   for(const a of [-29,29])for(const b of [-28,28]){
     deck(a-5,b-5,0,10,10,district.images.stovePlate);
-    steel([a,b,0],[a,b,rise+36],4);
+    snowDrift(g,a-1,b+3,9,3,-.14,Math.round(a*3+b+411));
+    steel([a,b,0],[a,b,rise+43],4);
     steel([a,b,3],[-a,b,rise-3],2);steel([a,b,3],[a,-b,rise-3],2);
   }
   for(let i=1;i<=3;i++){
@@ -22763,6 +22942,7 @@ function paintGarrisonTower(g,mapView){
     // Outside column and knee brace support the turn, inside beam ties it to the frame.
     const outerX=u+Math.sign(u)*10,outerY=v+Math.sign(v)*10;
     deck(outerX-4,outerY-4,0,8,8,district.images.stovePlate);
+    snowDrift(g,outerX-1,outerY+3,8,3,-.14,Math.round(outerX+outerY*3+77));
     steel([outerX,outerY,0],[outerX,outerY,z-2],3.8);
     steel([outerX,outerY,z-16],[u-Math.sign(u)*9,outerY,z-3],2.5);
     const anchorX=Math.sign(u)*29,anchorY=Math.sign(v)*28;
@@ -22775,7 +22955,7 @@ function paintGarrisonTower(g,mapView){
       g.fillStyle='#50483d';g.beginPath();
       edge.forEach((pt,k)=>{const uv=project(...pt);if(k)g.lineTo(...uv);else g.moveTo(...uv);});g.closePath();g.fill();
       const l=project(...at(from,-12,top)),r=project(...at(from,12,top)),t=project(...at(to,-12,top));
-      const board=lookoutBoard(i*3+j,false);
+      const board=lookoutBoard(i*3+j,true);
       g.save();g.transform((r[0]-l[0])/24,(r[1]-l[1])/24,(t[0]-l[0])/(to-from),(t[1]-l[1])/(to-from),...l);
       g.fillStyle='#514c40';g.fillRect(0,0,24,to-from);
       g.drawImage(board,0,0,24,to-from);g.restore();
@@ -22805,20 +22985,42 @@ function paintGarrisonTower(g,mapView){
   steel([landingLeft,17,rise-3],[landingLeft,41,rise-3],3);
   for(let j=0;j<12;j++){
     const y0=-31+j*6,left=y0>=17?landingLeft:-32;
-    deck(left,y0,rise,32-left,6,lookoutBoard(j+5,false));
+    deck(left,y0,rise,32-left,6,lookoutBoard(j+5,true));
   }
+  if(!mapView){deckSnow(-32,-31,32,17,rise,911);deckSnow(landingLeft,17,32,41,rise,913);}
   steel([landingLeft,41,rise],[32,41,rise],2.6);
   rail(landingLeft,41,-14,41,rise);rail(-14,41,32,41,rise);rail(32,-31,32,41,rise);
-  // Low gable over the four posts. The ridge and eaves belong to the same
-  // two slopes, including when the camera looks back towards the entrance.
-  const roof=winterGable('c1_roof_slate');
-  for(const [back,front,backZ,frontZ,sourceY] of [[-32,-10,36,42,0],[-10,12,42,36,.5]]){
-    const [lx,ly]=project(-32,back,rise+backZ),[rx,ry]=project(32,back,rise+backZ);
-    const [fx,fy]=project(-32,front,rise+frontZ);
+  g.restore();
+}
+// Snow-covered slate, baked once like the fishing roofs.
+let garrisonRoofArt=null;
+function garrisonRoofSkin(){
+  if(garrisonRoofArt)return garrisonRoofArt;
+  const src=winterGable('c1_roof_slate'),w=src.width,h=src.height,c=winterCanvas(w,h),g=c.getContext('2d');
+  g.drawImage(src,0,0);
+  const k=w/78;g.save();g.scale(k,k);
+  roofPowder(g,78,h/k,8831);gableEaveSnow(g,78,h/k,4519);
+  g.restore();
+  return garrisonRoofArt=c;
+}
+// Low gable over the four posts, high enough to stand under. The ridge and eaves
+// belong to the same two slopes. It thins out while the hero is beneath it.
+let garrisonRoofFade=1;
+function paintGarrisonRoof(g,mapView){
+  const {x,y,rise}=garrisonTower;
+  const project=(a,b,z)=>{const [dx,dy]=raisedOffset(x+a,y+b,z,mapView);return [a+dx,b+dy];};
+  const under=!mapView && P.towerHeight>0 && Math.abs(P.x-x)<46 && P.y<y+16;
+  if(!mapView)garrisonRoofFade+=((under?.32:1)-garrisonRoofFade)*.12;
+  g.save();g.translate(x,y);g.globalAlpha*=mapView?1:garrisonRoofFade;
+  const roof=garrisonRoofSkin();
+  for(const [back,front,backZ,frontZ,sourceY] of [[-34,-10,42,50,0],[-10,14,50,42,.5]]){
+    const [lx,ly]=project(-34,back,rise+backZ),[rx,ry]=project(34,back,rise+backZ);
+    const [fx,fy]=project(-34,front,rise+frontZ);
     g.save();g.transform((rx-lx)/78,(ry-ly)/78,(fx-lx)/30,(fy-ly)/30,lx,ly);
     g.drawImage(roof,0,sourceY*roof.height,roof.width,roof.height*.5,0,0,78,30);g.restore();
   }
-  steel([-32,12,rise+35],[32,12,rise+35],2.6);
+  const [a,b]=project(-32,14,rise+41),[c,d]=project(32,14,rise+41);
+  hardwareSpan(g,district.images.steelPost,a,b,c,d,2.6);
   g.restore();
 }
 
@@ -24172,6 +24374,10 @@ const swingPath=[[404,291],[410,294],[418,296],[420.6,296.22],[421.65,296.25],
 const lookoutFoot=[lookout.x/T,(lookout.y+lookout.half+lookout.run)/T];
 const emptyBlockPath=[[404,291],[405.1,294.3],[405.4,299.3],[405.2,305.5],[405.55,311.65],
   [406.75,314.15],[410.7,315.2],[416.3,315.05],[418.3,314.4],[419,313.65],[419,313]];
+// A narrow footpath through the woods from the south of Берёзки to the base checkpoint.
+// It winds between the trees and joins the base road just north of the gate.
+const forestTrail=[[413.5,315.1],[409.5,325.5],[402.5,336],[398.5,349],[388,360.5],[372.5,366],[358.5,376],
+  [350,391],[335,399.5],[319,404],[306,414.5],[296.5,428],[283,435.5],[270.5,438.5],[259.53,441.5]];
 const atlasRoutes=[
   baseRoad,
   [[257.08,265.8],[298.78,271.08],[341.31,287.8],[384.12,292.2],[404,291],[419,289],[419,287]],
@@ -24181,7 +24387,7 @@ const atlasRoutes=[
   [[264.12,332.03],[226.37,335.07],[203.15,345.96],[170.8,355.64],[142.83,383.4],[119.79,409.22],woodpileTrack[0],[103.85,428.22],[102.6,429.42],[95.52,435.36]],
   [[203.15,345.96],[180.48,321.89],[151.44,295.72],[116.64,269.32]],
   [[257.96,392.62],[219.73,408.61],[169.04,423.04],[95.52,435.36]],
-  ...shoreLanes,...baseLanes,...pumpPaths,...hamletLanes,[[132.4,152.2],[131.5,149.5]],towerLane,emptyBlockPath
+  ...shoreLanes,...baseLanes,...pumpPaths,...hamletLanes,[[132.4,152.2],[131.5,149.5]],towerLane,emptyBlockPath,forestTrail
 ];
 const lakeShape=[290.27,62.86,122.5,59.14],marshShape=[117.52,270.2,46,31];
 const oldBoats=[[381.9,94.9,-.36],[386,93.9,.62],[386.85,89.65,-.27]];
@@ -24222,9 +24428,11 @@ function seedAtlasTerrain(){
         if(tAt(u,v)===TR)setT(u,v,GR);
   };
   for(const route of atlasRoutes){
+    // The forest trail keeps the trees close on both sides.
+    const r=route===forestTrail?1.5:3;
     for(let i=1;i<route.length;i++){
       const [x,y]=route[i-1],[u,v]=route[i],n=Math.ceil(Math.hypot(u-x,v-y));
-      for(let j=0;j<=n;j++)clear(x+(u-x)*j/n-3,y+(v-y)*j/n-3,6,6);
+      for(let j=0;j<=n;j++)clear(x+(u-x)*j/n-r,y+(v-y)*j/n-r,2*r,2*r);
     }
   }
   clear(1,174,district.width-2,16);clear(404,273,29,43);clear(383,92,19,18);
@@ -24352,6 +24560,7 @@ function paintPropShadow(g,p){
 }
 function drawAtlasProp(g,p,mapView=false){
   if(p.garrisonDeck){paintGarrisonTower(g,mapView);return;}
+  if(p.garrisonRoof){paintGarrisonRoof(g,mapView);return;}
   if(p.find){drawWinterFind(p.find);return;}
   if(p.yard){paintEquipment(g,p,mapView);paintYardFooting(g,p,true);return;}
   if(p.key==='waterTower'){drawWaterTower(g,p,mapView);return;}
@@ -24643,7 +24852,7 @@ function drawAtlasRoutes(g,l,t,r,b){
   for(const bed of district.roadBeds){
     if(bed.r<l || bed.l>r || bed.b<t || bed.t>b)continue;
     for(const [i,band] of bed.bands.entries()){
-      g.globalAlpha=[.10,.15,.19,.23][i]*(bed.footpath ? .42 : 1);g.fill(band);
+      g.globalAlpha=[.10,.15,.19,.23][i]*(bed.footpath || 1);g.fill(band);
     }
     for(const rut of bed.tracks){
       for(const [width,opacity] of [[11,.17],[6,.41]]){
@@ -29952,6 +30161,12 @@ function winterMap(g,s,_labels,options={}){
     }else {
       g.save();g.imageSmoothingQuality='high';g.drawImage(image,0,0,district.width*s,district.height*s);g.restore();
     }
+  }
+  if(!upper){
+    // The forest trail to the base is not on the printed chart: a thin dashed footpath.
+    g.save();g.beginPath();forestTrail.forEach(([x,y],i)=>i?g.lineTo(x*s,y*s):g.moveTo(x*s,y*s));
+    g.lineJoin=g.lineCap='round';g.setLineDash([3.2*u,2.6*u]);
+    g.strokeStyle='#1d2a2c';g.lineWidth=2.6*u;g.stroke();g.strokeStyle='#a9bfc0';g.lineWidth=1.3*u;g.stroke();g.restore();
   }
   if(room)g.drawImage(winterChartFloor(room),room.x*s,room.y*s,room.w*s,room.h*s);
   if(!upper && options.loc){g.save();atlasMapLabels(g,s,u);g.restore();}
