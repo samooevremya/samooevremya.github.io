@@ -11701,11 +11701,14 @@ function powderChunk(cx,cy){
   const key=cx+','+cy;
   let tile=powderChunks.get(key);
   if(tile){powderChunks.delete(key);powderChunks.set(key,tile);return tile;}
-  const size=atlasChunk,step=4,n=size/step,left=cx*size,top=cy*size;
+  // У каждого куска поля по краю на клетку больше: при увеличении браузер берёт для
+  // крайних пикселей соседние значения из этого поля, а не прозрачные, и на стыках
+  // кусков нет полос (так рисует Safari на iPhone).
+  const size=atlasChunk,step=4,n=size/step+2,left=cx*size,top=cy*size,halo=2;
   const open=winterCanvas(n,n),b=open.getContext('2d'),pixels=b.createImageData(n,n);
   const lanes=(packedGround.get(cy*256+cx)||[]).filter(s=>s.radius!==undefined);
   for(let j=0;j<n;j++)for(let i=0;i<n;i++){
-    const x=left+(i+.5)*step,y=top+(j+.5)*step;
+    const x=left+(i-.5)*step,y=top+(j-.5)*step;
     const water=marshDepth(x,y),dry=clamp(1-water*3.2,0,1);
     if(!dry || Math.hypot((x-iceHole.x)/15,(y-iceHole.y)/12)<1)continue;
     // The crown of a travelled lane and exposed rail heads retain contrast through a storm.
@@ -11730,13 +11733,14 @@ function powderChunk(cx,cy){
   }
   b.putImageData(pixels,0,0);
   // Mix in photographed snow crust at a higher resolution than the slow wind ridges.
-  const crust=winterCanvas(size/2,size/2),cg=crust.getContext('2d');
-  cg.drawImage(open,0,0,crust.width,crust.height);
+  const crust=winterCanvas(size/2+2*halo,size/2+2*halo),cg=crust.getContext('2d');
+  cg.setTransform(.5,0,0,.5,halo-left/2,halo-top/2);
+  cg.drawImage(open,left-step,top-step,n*step,n*step);
   cg.globalCompositeOperation='source-atop';cg.globalAlpha=.39;
-  cg.fillStyle=district.surface.powder;cg.scale(.5,.5);cg.translate(-left,-top);
-  cg.fillRect(left,top,size,size);
-  const bank=winterCanvas(size/2,size/2),g=bank.getContext('2d');
-  g.scale(.5,.5);g.translate(-left,-top);
+  cg.fillStyle=district.surface.powder;
+  cg.fillRect(left-2*halo,top-2*halo,size+4*halo,size+4*halo);
+  const bank=winterCanvas(size/2+2*halo,size/2+2*halo),g=bank.getContext('2d');
+  g.setTransform(.5,0,0,.5,halo-left/2,halo-top/2);
   function drift(x,y,rx,ry,angle,seed){
     if(x<left-rx || x>left+size+rx || y<top-rx || y>top+size+rx || marshDepth(x,y)>.25)return;
     const image=bankArt[seed%bankArt.length];
@@ -11760,22 +11764,29 @@ function powderChunk(cx,cy){
     drift(prop.x+prop.width*.18,prop.y+6,prop.width*.59,8+prop.width*.055,prop.angle||-.1,Math.floor(Math.abs(prop.x))%97);
   for(const tree of treesInRect(left-64,top-64,left+size+64,top+size+64))
     drift(tree.x+tree.size*.17,tree.y+tree.size*.09,tree.size*.32,tree.size*.12,.22,Math.floor(tree.x)%29);
-  tile={open:crust,bank};powderChunks.set(key,tile);
+  tile={open:crust,bank,halo};powderChunks.set(key,tile);
   if(powderChunks.size>28)powderChunks.delete(powderChunks.keys().next().value);
   return tile;
 }
+// Куски свежего снега сначала ложатся в один холст вида пиксель в пиксель (начало —
+// на чётном мировом пикселе), и уже он растягивается на экран. Иначе края кусков
+// сглаживаются отдельно и на их стыках идут полосы.
+const freshViewC={open:winterCanvas(1,1),bank:winterCanvas(1,1)};
 function drawFreshGround(g,x,y,w,h){
   const layer=S.flags.freshSnow;
   if(!layer || !(layer.open || layer.bank))return;
-  g.save();
-  for(let j=Math.floor(y/atlasChunk);j<Math.ceil((y+h)/atlasChunk);j++){
-    for(let i=Math.floor(x/atlasChunk);i<Math.ceil((x+w)/atlasChunk);i++){
-      const tile=powderChunk(i,j),left=i*atlasChunk,top=j*atlasChunk;
-      if(layer.open){g.globalAlpha=layer.open;g.drawImage(tile.open,left,top,atlasChunk,atlasChunk);}
-      if(layer.bank){g.globalAlpha=layer.bank;g.drawImage(tile.bank,left,top,atlasChunk,atlasChunk);}
-    }
+  const ox=2*Math.floor(x/2),oy=2*Math.floor(y/2),W=Math.ceil((x+w-ox)/2)+2,H=Math.ceil((y+h-oy)/2)+2;
+  for(const part of ['open','bank']){
+    if(!layer[part])continue;
+    const c=freshViewC[part],b=c.getContext('2d');
+    if(c.width!==W || c.height!==H){c.width=W;c.height=H;}else b.clearRect(0,0,W,H);
+    for(let j=Math.floor(y/atlasChunk);j<Math.ceil((y+h)/atlasChunk);j++)
+      for(let i=Math.floor(x/atlasChunk);i<Math.ceil((x+w)/atlasChunk);i++){
+        const tile=powderChunk(i,j),k=tile.halo,s=atlasChunk/2;
+        b.drawImage(tile[part],k,k,s,s,(i*atlasChunk-ox)/2,(j*atlasChunk-oy)/2,s,s);
+      }
+    g.save();g.globalAlpha=layer[part];g.drawImage(c,ox,oy,W*2,H*2);g.restore();
   }
-  g.restore();
 }
 
 // Use the actual alpha silhouette and lit upper surfaces of the photographed objects.
@@ -12675,11 +12686,15 @@ function drawCastShadows(g,vx,vy,vw,vh){
   const clear=cover<.03;
   // Все тени от солнца собираются в одном слое в половинном разрешении: там, где
   // тени пересекаются, снег не темнеет дважды, а облака гасят их разом.
-  const w=Math.ceil(vw/2)+2,h=Math.ceil(vh/2)+2;
+  // Начало слоя — на чётном мировом пикселе: куски теней ложатся в слой пиксель в пиксель,
+  // без пересчёта. Иначе на стыках кусков (через каждые 512 пикселей) Safari на iPhone
+  // подмешивает прозрачный край, и по тени идут светлые полосы.
+  const ox=2*Math.floor(vx/2),oy=2*Math.floor(vy/2);
+  const w=Math.ceil((vx+vw-ox)/2)+2,h=Math.ceil((vy+vh-oy)/2)+2;
   for(const c of [castShadeC,figureShadeC,shadeMaskC])if(c.width!==w || c.height!==h){c.width=w;c.height=h;}
   const target=castShadeC.getContext('2d');
   target.setTransform(1,0,0,1,0,0);target.clearRect(0,0,w,h);
-  target.setTransform(.5,0,0,.5,-vx/2,-vy/2);
+  target.setTransform(.5,0,0,.5,-ox/2,-oy/2);
   const shadeChunks=[];
   for(let j=Math.floor(vy/atlasChunk);j<Math.ceil((vy+vh)/atlasChunk);j++)
     for(let i=Math.floor(vx/atlasChunk);i<Math.ceil((vx+vw)/atlasChunk);i++){
@@ -12694,11 +12709,11 @@ function drawCastShadows(g,vx,vy,vw,vh){
   if(day>0 && cover<=.88){
     const f=figureShadeC.getContext('2d');
     f.setTransform(1,0,0,1,0,0);f.clearRect(0,0,w,h);
-    f.setTransform(.5,0,0,.5,-vx/2,-vy/2);
+    f.setTransform(.5,0,0,.5,-ox/2,-oy/2);
     if(drawFigureShades(f,vx,vy,vw,vh)){
       const m=shadeMaskC.getContext('2d');
       m.setTransform(1,0,0,1,0,0);m.clearRect(0,0,w,h);
-      m.setTransform(.5,0,0,.5,-vx/2,-vy/2);
+      m.setTransform(.5,0,0,.5,-ox/2,-oy/2);
       for(const c of shadeChunks)m.drawImage(occlusionMask(c.chunk),0,0,atlasChunk/2,atlasChunk/2,c.ox,c.oy,atlasChunk,atlasChunk);
       f.setTransform(1,0,0,1,0,0);f.globalCompositeOperation='destination-out';f.drawImage(shadeMaskC,0,0);
       f.globalCompositeOperation='source-over';
@@ -12710,10 +12725,10 @@ function drawCastShadows(g,vx,vy,vw,vh){
     target.save();target.globalCompositeOperation='destination-in';
     target.drawImage(skyMask.sun,m.x,m.y,m.w,m.h);target.restore();
   }
-  g.drawImage(castShadeC,vx,vy,w*2,h*2);
+  g.drawImage(castShadeC,ox,oy,w*2,h*2);
   // Under a clear sky and in patches of sun between the clouds the shadows are deep and crisp.
   const open=(clear?1:clamp((.88-cover)/.4,0,1))*day;
-  if(open>0){g.save();g.globalAlpha=.45*open;g.drawImage(castShadeC,vx,vy,w*2,h*2);g.restore();}
+  if(open>0){g.save();g.globalAlpha=.45*open;g.drawImage(castShadeC,ox,oy,w*2,h*2);g.restore();}
 }
 // Доля прямого солнца в точке: 0 в тени дома, дерева или крупного предмета, 1 на открытом
 // снегу. Слой теней куска земли читается один раз, в мелкой сетке.
