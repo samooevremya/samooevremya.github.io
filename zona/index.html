@@ -3132,6 +3132,13 @@ function steer(e, tx, ty, speed, dt) {
   e.stuck = moved < sp * 0.3 ? (e.stuck || 0) + dt : 0;
   return moved;
 }
+// Бой и погоня идут в том же темпе, что и рывок героя: 105 вместо прежних 190.
+const CHASE_PACE=105/190;
+// Перебежка в бою: скорость в прежнем масштабе, бежит тот, кто раньше бежал быстрее 100.
+function huntTo(e,x,y,speed,dt){
+  e.hurryAt=S.min;e.hurrySpeed=speed;
+  return goTo(e,x,y,speed*CHASE_PACE,dt);
+}
 function goTo(e, tx, ty, speed, dt) {
   e.yielding=false;e.lastWalk=S.min;
   const distance=dst(e.x,e.y,tx,ty);
@@ -3196,6 +3203,12 @@ function goTo(e, tx, ty, speed, dt) {
     const next=o.path[o.pi];return next&&dE(next,p)<8&&dE(o,p)<T*1.5;
   })){
     e.yielding=true;return distance;
+  }
+  if(e.kind==='human'){
+    // Промежуточная точка под открытой створкой пропускается.
+    while(e.pi<e.path.length-1 && touchesWinterLeaf({x:p.x,y:p.y,r:e.r}))p=e.path[++e.pi];
+    const around=leafDetour(e,p);
+    if(around){e.path.splice(e.pi,0,around);p=around;}
   }
   const d=dE(e,p),dx=(p.x-e.x)/d,dy=(p.y-e.y)/d;
   // Don't animate a final step that separation would undo every frame.
@@ -3686,7 +3699,7 @@ function aiHuman(e, dt) {
   if (e.listen && !(e.mem>0) && investigateFootfall(e,dt))return;
   if (e.mem > 0 && e.lastSeen) {
     e.mem -= dt;
-    e.crouch = 0; if (goTo(e, e.lastSeen.x, e.lastSeen.y, 68, dt) < 20) e.mem = 0;
+    e.crouch = 0; if (huntTo(e, e.lastSeen.x, e.lastSeen.y, 68, dt) < 20) e.mem = 0;
     return;
   }
   idleHuman(e, dt);
@@ -3766,10 +3779,10 @@ function guardCover(e,t,W,d,dt){
     e.cover=guardCoverSpot(e,t);
   }
   e.firingSpot=null;
-  if(e.cover && dE(e,e.cover)>9){e.crouch=0;e.inCover=0;goTo(e,e.cover.x,e.cover.y,118,dt);return;}
+  if(e.cover && dE(e,e.cover)>9){e.crouch=0;e.inCover=0;huntTo(e,e.cover.x,e.cover.y,118,dt);return;}
   if(e.cover && !e.inCover && chance(.6))callout(e,'cover');
   e.inCover=e.cover?1:0;
-  if(!e.cover && d>W.range*.8)goTo(e,t.x,t.y,98,dt);
+  if(!e.cover && d>W.range*.8)huntTo(e,t.x,t.y,98,dt);
   else e.crouch=(e.cover || d>160) && e.cool>W.rate?1:0;
 }
 function combatHuman(e, t, W, dt) {
@@ -3804,7 +3817,7 @@ function combatHuman(e, t, W, dt) {
     // watch the last place the attacker stood.
     // After a short wait in cover the guard leans out at a nearby firing spot.
     if(e.cover && e.unseen<4){
-      if(dE(e,e.cover)>9){e.crouch=0;goTo(e,e.cover.x,e.cover.y,118,dt);return;}
+      if(dE(e,e.cover)>9){e.crouch=0;huntTo(e,e.cover.x,e.cover.y,118,dt);return;}
       e.inCover=1;e.crouch=1;e.ang+=angD(e.ang,Math.atan2(e.lastSeen.y-e.y,e.lastSeen.x-e.x))*Math.min(1,dt*7);
       e.coverWait=(e.coverWait||0)+dt;
       if(e.coverWait<1.4)return;
@@ -3813,7 +3826,7 @@ function combatHuman(e, t, W, dt) {
     }
     e.inCover=0;
     if(e.firingSpot && e.unseen<7){
-      if(dE(e,e.firingSpot)>9){e.crouch=0;goTo(e,e.firingSpot.x,e.firingSpot.y,110,dt);return;}
+      if(dE(e,e.firingSpot)>9){e.crouch=0;huntTo(e,e.firingSpot.x,e.firingSpot.y,110,dt);return;}
       e.firingSpot=null;
     }
     searchLastSeen(e,dt);return;
@@ -3826,13 +3839,13 @@ function combatHuman(e, t, W, dt) {
     const across=dy*fx-dx*fy,along=dx*fx+dy*fy;
     if(along>10 && along<dE(P,t) && Math.abs(across)<22){
       const side=Math.sign(across)||1,x=e.x-fy*side*48,y=e.y+fx*side*48;
-      if(clearWalk(e.x,e.y,x,y,e.r)){goTo(e,x,y,110,dt);return;}
+      if(clearWalk(e.x,e.y,x,y,e.r)){huntTo(e,x,y,110,dt);return;}
     }
   }
   const danger=nades.find(n=>n.t>0 && dE(e,n)<130 && los(e.x,e.y,n.x,n.y));
   if(danger){
     const away=Math.atan2(e.y-danger.y,e.x-danger.x);
-    goTo(e,e.x+Math.cos(away)*135,e.y+Math.sin(away)*135,139,dt);return;
+    huntTo(e,e.x+Math.cos(away)*135,e.y+Math.sin(away)*135,139,dt);return;
   }
   if (!e.role) { e.tacT=0; e.role = pickRole(e, t); e.morale = e.morale === undefined ? 1 : e.morale; if (e.nade === undefined) e.nade = (e.fac === 'army' ? 0.6 : e.fac === 'bandit' ? 0.35 : 0.2) > Math.random() ? 1 : 0; }
   e.tacT = (e.tacT || 0) - dt;
@@ -3844,7 +3857,7 @@ function combatHuman(e, t, W, dt) {
       e.routT=rnd(5,8);e.cover=findCover(e,t,Math.max(30,d-30),d+230);callout(e,'hurt',true);
     }
     e.routT -= dt; e.crouch = 0;
-    if(e.cover)goTo(e,e.cover.x,e.cover.y,128,dt);
+    if(e.cover)huntTo(e,e.cover.x,e.cover.y,128,dt);
     else steer(e,e.x-Math.cos(want)*60,e.y-Math.sin(want)*60,128,dt);
     if (e.routT <= 0) { e.morale = 0.6; e.routT = 0; }
     return;
@@ -3852,13 +3865,13 @@ function combatHuman(e, t, W, dt) {
   // ранен: отходит в укрытие и лечится
   if (e.hp < e.maxhp * 0.35 && (e.inv.medkit || e.inv.bandage) && !e.healing) { e.healing = 1; e.cover = findCover(e, t, 200, 420); }
   if (e.healing) {
-    if (e.cover && goTo(e, e.cover.x, e.cover.y, 118, dt) > 10) { e.crouch = 0; }
+    if (e.cover && huntTo(e, e.cover.x, e.cover.y, 118, dt) > 10) { e.crouch = 0; }
     else { e.crouch = 1; e.inCover = 1; e.healT = (e.healT || 1.6) - dt; if (e.healT <= 0) { npcHeal(e); e.healing = 0; e.healT = 0; e.cover = null; } }
     return;
   }
   // Finish the move into cover, then seek a shooting angle on the last known position.
   if(e.cover && !see && e.role==='hold' && e.mem>0){
-    if(dE(e,e.cover)>9){goTo(e,e.cover.x,e.cover.y,105,dt);return;}
+    if(dE(e,e.cover)>9){huntTo(e,e.cover.x,e.cover.y,105,dt);return;}
     e.inCover=1;e.crouch=1;
     e.coverWait=(e.coverWait||0)+dt;
     if(e.coverWait<.85)return;
@@ -3873,7 +3886,7 @@ function combatHuman(e, t, W, dt) {
         e.peekTime=1.5;e.firingSpot=battlePosition(e,e.lastSeen,28,W.range||300,false);
       }
       const dest=e.firingSpot||e.lastSeen;
-      e.cover=null;goTo(e,dest.x,dest.y,90,dt);
+      e.cover=null;huntTo(e,dest.x,dest.y,90,dt);
     }
     if (e.mem <= 0) { e.tgt = null; e.role = null; }
     return;
@@ -3881,24 +3894,24 @@ function combatHuman(e, t, W, dt) {
   e.ang += angD(e.ang, want) * Math.min(1, dt * 7);
   const pref = W.pref || 20;
   // движение по роли
-  if (W.melee) { e.crouch = 0; goTo(e, t.x, t.y, 110, dt); }
+  if (W.melee) { e.crouch = 0; huntTo(e, t.x, t.y, 110, dt); }
   else if (winterPost(e) && t===P && see && e.role==='hold')guardCover(e,t,W,d,dt);
   else if (e.guard && (d<W.range*.92 && lineClear(e,t) || e.guard!=='bridge')) { e.crouch = d > 160 ? 1 : 0; }
   else if (e.role === 'hold') {
     if (e.tacT <= 0) { e.tacT = rnd(4, 8); e.cover = findCover(e, t, Math.max(120, pref - 60), pref + 160); }
-    if (e.cover && dst(e.x, e.y, e.cover.x, e.cover.y) > 10) { e.crouch = 0; e.inCover = 0; goTo(e, e.cover.x, e.cover.y, 105, dt); }
-    else { e.inCover = !!e.cover; e.crouch = e.cover ? (e.cool > W.rate * 1.2 ? 1 : 0) : 0; if (!e.cover && d < pref - 60) goTo(e, e.x - Math.cos(want) * 60, e.y - Math.sin(want) * 60, 70, dt); }
+    if (e.cover && dst(e.x, e.y, e.cover.x, e.cover.y) > 10) { e.crouch = 0; e.inCover = 0; huntTo(e, e.cover.x, e.cover.y, 105, dt); }
+    else { e.inCover = !!e.cover; e.crouch = e.cover ? (e.cool > W.rate * 1.2 ? 1 : 0) : 0; if (!e.cover && d < pref - 60) huntTo(e, e.x - Math.cos(want) * 60, e.y - Math.sin(want) * 60, 70, dt); }
   } else if (e.role === 'flank') {
     const fresh=!e.side;
     if (!e.side) e.side = chance(0.5) ? 1 : -1;
     const fa = want + Math.PI + e.side * 1.25, fx = t.x + Math.cos(fa) * pref, fy = t.y + Math.sin(fa) * pref;
     if(fresh)callout(e,Math.cos(want)*(fy-e.y)-Math.sin(want)*(fx-e.x)>0?'flankR':'flankL',true);
     e.crouch = 0; e.inCover = 0;
-    if (!clearFooting(fx,fy,e.r) || goTo(e, fx, fy, 112, dt) < 30 || e.routeRetry>0 || e.stuck > 1) { e.role = 'hold'; e.cover = null; }
+    if (!clearFooting(fx,fy,e.r) || huntTo(e, fx, fy, 112, dt) < 30 || e.routeRetry>0 || e.stuck > 1) { e.role = 'hold'; e.cover = null; }
   } else {
     e.crouch = 0; e.inCover = 0;
-    if (d > pref) goTo(e, t.x, t.y, 92, dt);
-    else { e.strT = (e.strT || 0) - dt; if (e.strT <= 0) { e.strT = rnd(0.8, 1.8); e.side = chance(0.5) ? 1 : -1; } goTo(e, e.x + Math.cos(want + e.side * 1.57) * 60, e.y + Math.sin(want + e.side * 1.57) * 60, 64, dt); }
+    if (d > pref) huntTo(e, t.x, t.y, 92, dt);
+    else { e.strT = (e.strT || 0) - dt; if (e.strT <= 0) { e.strT = rnd(0.8, 1.8); e.side = chance(0.5) ? 1 : -1; } huntTo(e, e.x + Math.cos(want + e.side * 1.57) * 60, e.y + Math.sin(want + e.side * 1.57) * 60, 64, dt); }
   }
   // гранату в укрывшегося
   if (e.nade && t.crouch && d > 120 && d < 260 && chance(dt * 0.25)) { npcGrenade(e, t.x, t.y); return; }
@@ -3909,7 +3922,7 @@ function combatHuman(e, t, W, dt) {
       if(!e.guard){
         e.peekTime=(e.peekTime||0)-dt;
         if(e.peekTime<=0){e.peekTime=1;e.firingSpot=battlePosition(e,t,28,W.range,false);}
-        if(e.firingSpot)goTo(e,e.firingSpot.x,e.firingSpot.y,86,dt);
+        if(e.firingSpot)huntTo(e,e.firingSpot.x,e.firingSpot.y,86,dt);
       }
       return;
     }
@@ -4023,7 +4036,7 @@ function aiDog(e, dt) {
       }else e.preyV={x:0,y:0};
       e.preyAt={x:t.x,y:t.y,id:t.id};
       const d=Math.max(1,dE(e,t)),away=(e.preyV.x*(t.x-e.x)+e.preyV.y*(t.y-e.y))/d;
-      fleeing=away>35*WOLF_PACE;
+      fleeing=away>35*CHASE_PACE;
       if(e.scentTime>3.4){
         const lead=clamp(d/220,0,.5);
         chase={x:t.x+e.preyV.x*lead,y:t.y+e.preyV.y*lead};
@@ -4037,7 +4050,7 @@ function aiDog(e, dt) {
       if(e.species==='wolf'){
         // Gather the legs before a lunge; the final step still closes the gap.
         // Погоня идёт в том же темпе, что и рывок героя (105 вместо 190).
-        const k=WOLF_PACE,top=(fleeing?198:172)*k;
+        const k=CHASE_PACE,top=(fleeing?198:172)*k;
         const finalSpeed=k*Math.sqrt(2*420*Math.max(0,dE(e,t)-reach))+(e.preyAway||0);
         speed=Math.min(top,(e.pursuitSpeed||45*k)+460*k*k*dt,Math.max(58*k,finalSpeed));
         e.pursuitSpeed=speed;
@@ -4048,7 +4061,7 @@ function aiDog(e, dt) {
     }
     else if (e.cool <= 0) {
       e.cool = fleeing ? rnd(1.1, 1.5) : rnd(0.7, 1.1);
-      if(e.species==='wolf'){e.wolfSnap=.22;e.pursuitSpeed=45*WOLF_PACE;}
+      if(e.species==='wolf'){e.wolfSnap=.22;e.pursuitSpeed=45*CHASE_PACE;}
       hurt(t, rnd(7, 13), e, want);
       e.kx -= Math.cos(want) * 140; e.ky -= Math.sin(want) * 140;
     }
@@ -4308,7 +4321,10 @@ function resolveActorContacts(dt){
         moveE(P, (rr - d) * Math.cos(angle), (rr - d) * Math.sin(angle));
       } else if (d < rr && d > 0.01) {
         const overlap=rr-d,ux=dx/d,uy=dy/d;
-        const share=a.yielding&&!b.yielding?.95:b.yielding&&!a.yielding?.05:.5;
+        // Идущий житель обходит стоящего, а не расталкивает его.
+        const still=o=>o!==P && o.kind==='human' && S.min-(o.lastWalk??-1)>.2;
+        const share=a.yielding&&!b.yielding?.95:b.yielding&&!a.yielding?.05:
+          still(a)&&!still(b)&&b!==P?0:still(b)&&!still(a)&&a!==P?1:.5;
         if (!a.captive && a.sid !== 'sid') moveE(a,-ux*overlap*share,-uy*overlap*share);
         if (!b.captive && b.sid !== 'sid') moveE(b,ux*overlap*(1-share),uy*overlap*(1-share));
       }
@@ -7108,7 +7124,9 @@ function updateHumanMotion(e,g,dx,dy,d,dt,tele){
   updateFooting(e,g,dx,dy,dt,tele||fixed,walk);
   tickTravel(e,g,dx,dy,speed,walk,dt,tele||fixed);
   g.angle=e.ang;
-  const mix=1-Math.exp(-12*dt),running=walk && (e===P ? e.sprinting : speed>100);
+  // Житель бежит, если торопится в бою или к тревоге (huntTo), либо идёт быстрее 100.
+  const hurried=e!==P && S.min-(e.hurryAt??-1)<.25 && e.hurrySpeed>100;
+  const mix=1-Math.exp(-12*dt),running=walk && (e===P ? e.sprinting : speed>100 || hurried);
   g.run=lerp(g.run,running?1:0,mix);
   g.low=lerp(g.low,e.crouch?1:0,mix);
   g.land=Math.max(0,(g.land||0)-dt/.32);
@@ -10656,7 +10674,8 @@ function residentReadyToWalk(e){
 }
 function approachIncident(e,source,dt){
   if(!residentReadyToWalk(e))return;
-  if(finishResidentCrossing(e,99,dt))return;
+  e.hurryAt=S.min;e.hurrySpeed=99;
+  if(finishResidentCrossing(e,99*CHASE_PACE,dt))return;
   const here=winterFloor(e.x,e.y),there=winterFloor(source.x,source.y);
   let goal=source;
   if(here!==there){
@@ -10678,7 +10697,7 @@ function approachIncident(e,source,dt){
       if(door)goal=residentDoorGoal(e,door,here?1:-1);
     }
   }
-  if(dE(e,goal)>(here!==there?3:12))goTo(e,goal.x,goal.y,99,dt);
+  if(dE(e,goal)>(here!==there?3:12))huntTo(e,goal.x,goal.y,99,dt);
 }
 function winterResidentReaction(e,dt){
   if(e.kind!=='human' || e.fac!=='loner' || e.wounded || e.captive || e.qaHold)return false;
@@ -15557,8 +15576,6 @@ function gunrunnerRumour(e){
 
 /* ===================== волки: стая, огонь, подранки, туши ===================== */
 // Distances are in pixels. The fear radius shrinks as the pack grows bolder.
-// Волк гонится за героем в той же пропорции к его рывку, что и раньше: рывок 105 вместо 190.
-const WOLF_PACE=105/190;
 const wolfRules={
   fear:{fire:3.4*T,light:4.2*T,lightReach:7*T,cone:.8,give:18,shy:30},
   flank:{spread:1.25,ring:150},
@@ -17343,6 +17360,32 @@ function winterLeafSegments(p){
     p.shapeAt=p.open;
   }
   return p.segments;
+}
+// Открытая створка не входит в сетку путей. Если она перегородила ближайший
+// отрезок пути жителя, он обходит её свободный край, а не упирается в неё.
+function leafDetour(e,p){
+  const limit=e.r+1.6,n=Math.max(1,Math.ceil(dE(e,p)/4));
+  for(const door of winterPassages){
+    if(!door.leaf || door.kind!=='swing' || door.open<.5 || dE(door,e)>door.width+80)continue;
+    for(const s of winterLeafSegments(door)){
+      const a={x:s.ax,y:s.ay},b={x:s.bx,y:s.by};
+      const flip=Math.abs(distanceToThreshold(door,a))>Math.abs(distanceToThreshold(door,b));
+      const hinge=flip?b:a,tip=flip?a:b,len=dE(hinge,tip)||1;
+      const ux=(tip.x-hinge.x)/len,uy=(tip.y-hinge.y)/len;
+      let hit=false;
+      for(let i=1;i<=n && !hit;i++){
+        const x=e.x+(p.x-e.x)*i/n,y=e.y+(p.y-e.y)*i/n;
+        const t=clamp((x-hinge.x)*ux+(y-hinge.y)*uy,0,len);
+        hit=dst(x,y,hinge.x+ux*t,hinge.y+uy*t)<limit;
+      }
+      if(!hit)continue;
+      // Сначала за край створки со своей стороны, потом прямо за край.
+      const reach=e.r+6,side=Math.sign((e.x-hinge.x)*-uy+(e.y-hinge.y)*ux)||1;
+      for(const around of [{x:tip.x+(ux-uy*side)*reach,y:tip.y+(uy+ux*side)*reach},{x:tip.x+ux*reach,y:tip.y+uy*reach}])
+        if(dE(e,around)>3 && clearWalk(e.x,e.y,around.x,around.y,e.r))return around;
+    }
+  }
+  return null;
 }
 // Clip in leaf coordinates, including its thickness at grazing angles.
 function winterLeafRay(passages,x,y,dx,dy,near,far){
