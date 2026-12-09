@@ -3160,7 +3160,16 @@ function goTo(e, tx, ty, speed, dt) {
       if(room && baseRooms.includes(room) && room===winterFloor(tx,ty))
         e.path=garrisonRoomPath(room,e,tx,ty);
     }
-    if(e.path){if(!direct)e.path.push(e.goal);}
+    if(e.path){
+      if(!direct)e.path.push(e.goal);
+      // Сетка путей не знает об открытых створках: обход за край створки
+      // закладывается в путь сразу, а не когда житель в неё упрётся.
+      if(e.kind==='human')for(let i=0,from=e;i<e.path.length && e.path.length<64;i++){
+        const around=leafDetour(e,e.path[i],from);
+        if(around && dE(around,e.path[i])>3){e.path.splice(i,0,around);i++;}
+        from=e.path[i];
+      }
+    }
     else{
       // Door cells are closed to path search. An actor who stopped on a
       // threshold first steps onto the landing on the side of the target.
@@ -3208,10 +3217,37 @@ function goTo(e, tx, ty, speed, dt) {
   if(e.kind==='human'){
     // Промежуточная точка под открытой створкой пропускается.
     while(e.pi<e.path.length-1 && touchesWinterLeaf({x:p.x,y:p.y,r:e.r}))p=e.path[++e.pi];
-    const around=leafDetour(e,p)||standingDetour(e,p);
+    // Обход стоящего, до которого не дошли за 1,5 с (узкий проход, встречный),
+    // снимается: две секунды житель расходится по-старому, бочком.
+    if(p.detour && S.min-p.detour>1.5 && e.pi<e.path.length-1){
+      e.path.splice(e.pi,1);p=e.path[e.pi];e.detourPause=S.min+2;
+    }
+    const around=leafDetour(e,p)||(!p.detour && !(e.detourPause>S.min) ? standingDetour(e,p) : null);
     if(around){e.path.splice(e.pi,0,around);p=around;}
   }
-  const d=dE(e,p),dx=(p.x-e.x)/d,dy=(p.y-e.y)/d;
+  let d=dE(e,p),dx=(p.x-e.x)/d,dy=(p.y-e.y)/d;
+  // Встречные лоб в лоб (часто в дверях): младший по номеру отступает в сторону
+  // на долю секунды и пропускает старшего, иначе оба толкутся на месте.
+  if(e.kind==='human' && !e.tgt){
+    if(!(e.giveWay?.until>S.min)){
+      e.giveWay=null;
+      const o=ents.find(o=>o!==e && o.alive && o.kind==='human' && o.id<e.id && o.path &&
+        S.min-(o.lastWalk??-9)<.2 && dE(o,e)<e.r+o.r+4 && (o.x-e.x)*dx+(o.y-e.y)*dy>0 &&
+        (()=>{const q=o.path[o.pi];return q && (q.x-o.x)*(e.x-o.x)+(q.y-o.y)*(e.y-o.y)>0;})());
+      if(o){
+        const side=Math.sign((o.x-e.x)*-dy+(o.y-e.y)*dx)||1,reach=e.r+o.r+4;
+        for(const s of [-side,side]){
+          const x=e.x-dy*s*reach,y=e.y+dx*s*reach;
+          if(clearWalk(e.x,e.y,x,y,e.r)){e.giveWay={x,y,until:S.min+.8};break;}
+        }
+      }
+    }
+    if(e.giveWay){
+      const g=e.giveWay,gap=dE(e,g);
+      if(gap<1){e.yielding=true;return distance;}
+      d=gap;dx=(g.x-e.x)/gap;dy=(g.y-e.y)/gap;p=g;
+    }
+  }
   // Don't animate a final step that separation would undo every frame.
   if(e.kind==='human' && !e.tgt && distance<T && e.pi===e.path.length-1){
     for(const other of ents){
@@ -3787,6 +3823,12 @@ function guardCover(e,t,W,d,dt){
   if(!e.cover && d>W.range*.8)huntTo(e,t.x,t.y,98,dt);
   else e.crouch=(e.cover || d>160) && e.cool>W.rate?1:0;
 }
+// Доля рывка героя поперёк линии огня стрелка e: 0 — прямо на него или от него, 1 — вбок.
+function runAcross(e){
+  const m=Math.hypot(IN.moveX,IN.moveY),d=dE(e,P);
+  if(m<.08 || d<1)return 0;
+  return Math.abs(IN.moveX*(P.y-e.y)-IN.moveY*(P.x-e.x))/(m*d);
+}
 function combatHuman(e, t, W, dt) {
   if(!e.inBattle){
     e.inBattle=true;
@@ -3930,8 +3972,8 @@ function combatHuman(e, t, W, dt) {
     }
     const moving = !e.inCover && e.role !== 'hold';
     const acc = { bandit: 0.12, loner: 0.1, army: 0.07 }[e.fac] + (night() && d > 200 ? 0.05 : 0) + (moving ? 0.04 : 0) + (t === P && P.crouch ? 0.03 : 0)
-      // По бегущему герою попасть труднее: он бежит медленнее прежнего, но всё равно уходит с мушки.
-      + (t === P && P.sprinting ? 0.05 : 0);
+      // По бегущему герою попасть труднее, сильнее всего — когда он бежит поперёк линии огня.
+      + (t === P && P.sprinting ? 0.02 + 0.05 * runAcross(e) : 0);
     e.crouch = 0;
     if(!fire(e,e.ang,W,W.spread+acc))return;
     e.mag--;
@@ -10304,11 +10346,13 @@ function seekStormShelter(e,dt){
   }
   const c=e.stormPlan,p=c.p;
   let goal=c.room;
+  // Пока житель идёт к двери и через неё, дверь за ним не закрывают.
+  if(p && (!c.crossing || dE(e,p)<p.width+e.r+40))p.residentUse=S.min;
   if(p && !c.crossing){
     goal=c.entry;
     if(dE(e,c.entry)<8){
       if(p.leaf && !p.target){
-        p.target=1;(S.flags.openDoors||={})[p.key]=1;p.gustAt=environmentTime;play('doorOpen',p.x,p.y);
+        p.target=1;markResidentDoor(p,true);(S.flags.openDoors||={})[p.key]=1;p.gustAt=environmentTime;play('doorOpen',p.x,p.y);
       }
       if(!p.leaf || p.open>=.78){c.crossing=true;goal=c.room;}
     }
@@ -10683,20 +10727,31 @@ function advanceResidentSeat(e,dt){
 // от него, а не протискивается мимо боком.
 function standingDetour(e,p){
   const len=dE(e,p);if(len<2)return null;
-  const ux=(p.x-e.x)/len,uy=(p.y-e.y)/len;
+  // У двери очередь решают правила прохода, обход стоящих там не нужен.
+  if(nearbyPassage(e,T*1.6) || nearbyPassage(p,T*1.6))return null;
+  const ux=(p.x-e.x)/len,uy=(p.y-e.y)/len,reach=Math.min(len,48);
+  const still=o=>o!==e && o.alive && o.kind==='human' && !(o.path && S.min-(o.lastWalk??-1)<=.2);
+  const local=o=>({o,ahead:(o.x-e.x)*ux+(o.y-e.y)*uy,off:(o.x-e.x)*-uy+(o.y-e.y)*ux});
+  // Первый, кто стоит на пути.
+  let first=null;
   for(const o of ents){
-    if(o===e || !o.alive || o.kind!=='human' || (o.path && S.min-(o.lastWalk??-1)<=.2))continue;
-    const ahead=(o.x-e.x)*ux+(o.y-e.y)*uy,gap=e.r+o.r+2;
-    if(ahead<gap*.5 || ahead>Math.min(len+o.r,48))continue;
-    const off=(o.x-e.x)*-uy+(o.y-e.y)*ux;
-    if(Math.abs(off)>=gap)continue;
-    // Обходят с той стороны, куда уже смещён путь; если там тесно, с другой.
-    const pass=e.r+o.r+5;
-    for(const side of [off>0?-1:1,off>0?1:-1]){
-      const around={x:o.x-uy*side*pass,y:o.y+ux*side*pass,detour:true};
-      if(clearWalk(e.x,e.y,around.x,around.y,e.r))return around;
-    }
+    if(!still(o))continue;
+    const q=local(o),gap=e.r+o.r+2;
+    if(q.ahead<gap*.5 || q.ahead>reach+o.r || Math.abs(q.off)>=gap)continue;
+    if(!first || q.ahead<first.ahead)first=q;
   }
+  if(!first)return null;
+  // Стоящих рядом с ним обходят одной дугой, а не петлёй вокруг каждого.
+  const group=ents.filter(still).map(local).filter(q=>Math.abs(q.ahead-first.ahead)<30 && Math.abs(q.off-first.off)<40);
+  const ahead=group.reduce((sum,q)=>sum+q.ahead,0)/group.length;
+  const options=[-1,1].map(side=>{
+    const lateral=side*Math.max(...group.map(q=>side*q.off+q.o.r+e.r+5));
+    return {x:e.x+ux*ahead-uy*lateral,y:e.y+uy*ahead+ux*lateral,detour:S.min,cost:Math.abs(lateral)};
+  }).sort((a,b)=>a.cost-b.cost);
+  for(const around of options)
+    if(clearWalk(e.x,e.y,around.x,around.y,e.r) && clearWalk(around.x,around.y,p.x,p.y,e.r)){delete around.cost;return around;}
+  for(const around of options)
+    if(clearWalk(e.x,e.y,around.x,around.y,e.r)){delete around.cost;return around;}
   return null;
 }
 function residentReadyToWalk(e){
@@ -16282,7 +16337,9 @@ function wildAI(e,dt){
       wildSound(e.fright?'deerDouble':'deerAlarm',e,.8);
       e.nextAlarm=WX.time+9;
     }
-    e.flight={x:threat.x,y:threat.y,left:T*rnd(5,7),stalled:0};
+    // Раненый олень уходит медленнее и ближе: при трети сил — в темпе рывка героя.
+    const vigor=.5+.5*clamp(e.hp/(e.maxhp||48),0,1);
+    e.flight={x:threat.x,y:threat.y,left:T*rnd(5,7)*vigor,stalled:0,vigor};
     e.roam=null;
   }
   if(e.flight){
@@ -16291,7 +16348,7 @@ function wildAI(e,dt){
     const x=e.x,y=e.y;
     f.push=Math.min(1,(f.push||0)+dt*5.5);
     const brakingSpeed=Math.sqrt(2*290*Math.max(0,f.left-3));
-    if(e.roam)goTo(e,e.roam.x,e.roam.y,Math.min(lerp(64,160,f.push),brakingSpeed),dt);
+    if(e.roam)goTo(e,e.roam.x,e.roam.y,Math.min(lerp(64,160,f.push)*(f.vigor??1),brakingSpeed),dt);
     const travel=dst(x,y,e.x,e.y);
     f.left-=travel;
     f.stalled=travel<.1?f.stalled+dt:0;
@@ -17394,10 +17451,11 @@ function winterLeafSegments(p){
 }
 // Открытая створка не входит в сетку путей. Если она перегородила ближайший
 // отрезок пути жителя, он обходит её свободный край, а не упирается в неё.
-function leafDetour(e,p){
-  const limit=e.r+1.6,n=Math.max(1,Math.ceil(dE(e,p)/4));
+// from — откуда идёт отрезок пути (по умолчанию — от самого жителя).
+function leafDetour(e,p,from=e){
+  const limit=e.r+1.6,n=Math.max(1,Math.ceil(dE(from,p)/4));
   for(const door of winterPassages){
-    if(!door.leaf || door.kind!=='swing' || door.open<.5 || dE(door,e)>door.width+80)continue;
+    if(!door.leaf || door.kind!=='swing' || door.open<.5 || dE(door,from)>door.width+80+dE(from,p))continue;
     for(const s of winterLeafSegments(door)){
       const a={x:s.ax,y:s.ay},b={x:s.bx,y:s.by};
       const flip=Math.abs(distanceToThreshold(door,a))>Math.abs(distanceToThreshold(door,b));
@@ -17405,15 +17463,15 @@ function leafDetour(e,p){
       const ux=(tip.x-hinge.x)/len,uy=(tip.y-hinge.y)/len;
       let hit=false;
       for(let i=1;i<=n && !hit;i++){
-        const x=e.x+(p.x-e.x)*i/n,y=e.y+(p.y-e.y)*i/n;
+        const x=from.x+(p.x-from.x)*i/n,y=from.y+(p.y-from.y)*i/n;
         const t=clamp((x-hinge.x)*ux+(y-hinge.y)*uy,0,len);
         hit=dst(x,y,hinge.x+ux*t,hinge.y+uy*t)<limit;
       }
       if(!hit)continue;
       // Сначала за край створки со своей стороны, потом прямо за край.
-      const reach=e.r+6,side=Math.sign((e.x-hinge.x)*-uy+(e.y-hinge.y)*ux)||1;
+      const reach=e.r+6,side=Math.sign((from.x-hinge.x)*-uy+(from.y-hinge.y)*ux)||1;
       for(const around of [{x:tip.x+(ux-uy*side)*reach,y:tip.y+(uy+ux*side)*reach},{x:tip.x+ux*reach,y:tip.y+uy*reach}])
-        if(dE(e,around)>3 && clearWalk(e.x,e.y,around.x,around.y,e.r))return around;
+        if(dE(from,around)>3 && clearWalk(from.x,from.y,around.x,around.y,e.r))return around;
     }
   }
   return null;
@@ -17473,11 +17531,17 @@ function residentDoorGoal(e,p,direction){
   const landing=side=>({x:p.x+p.nx*reach*side,y:p.y+p.ny*reach*side});
   const exit=landing(direction),entry=landing(-direction);
   if(p.leaf && !p.target && dE(e,entry)<32){
-    p.target=1;p.residentOpen=true;(S.flags.openDoors||={})[p.key]=1;p.gustAt=environmentTime;
+    p.target=1;markResidentDoor(p,true);(S.flags.openDoors||={})[p.key]=1;p.gustAt=environmentTime;
     play(p.kind==='slide'?'gateOpen':'doorOpen',p.x,p.y,1,e);
   }
   if(dE(e,p)>reach+30 || (p.leaf && p.open<.98) || !clearWalk(e.x,e.y,exit.x,exit.y,e.r))return entry;
   residentCrossings.set(e,{p,exit});return exit;
+}
+// Дверь, открытую жителем, помнят и в сохранении: после загрузки её тоже прикроют.
+function markResidentDoor(p,on){
+  p.residentOpen=on;
+  const marks=S.flags.residentDoors||={};
+  if(on)marks[p.key]=1;else delete marks[p.key];
 }
 // Зимой дверь за собой закрывают. Дверь, открытую жителем, прикрывают, когда к ней
 // полторы секунды никто не шёл и в зоне хода створки никого нет.
@@ -17486,7 +17550,15 @@ function closeResidentDoors(){
     if(!p.residentOpen || !p.leaf || !p.target || p.open<.98 || doorGesture?.p===p)continue;
     if(S.min-(p.residentUse??-1)<1.5)continue;
     if(ents.some(o=>o.alive && dE(o,p)<p.width+(o.r||11)+6))continue;
-    p.residentOpen=false;p.target=0;delete (S.flags.openDoors||{})[p.key];
+    // Кто-то уже идёт сквозь эту дверь: не захлопывать её у него перед носом.
+    // Кто просто идёт к месту у порога со своей стороны, двери не держит.
+    if(ents.some(o=>{
+      if(!o.alive || o.kind!=='human' || !o.path || dE(o,p)>=140)return false;
+      const way=[o,...o.path.slice(o.pi,o.pi+3)];
+      return way.some((q,i)=>i && dE(q,p)<p.width+40 &&
+        Math.sign(distanceToThreshold(p,q))!==Math.sign(distanceToThreshold(p,way[i-1])));
+    }))continue;
+    markResidentDoor(p,false);p.target=0;delete (S.flags.openDoors||{})[p.key];
     p.leaf.solid=1;buildGrids();
     play((p.kind==='slide'?'gate':'door')+'Close',p.x,p.y,1);
   }
@@ -17527,6 +17599,7 @@ function toggleWinterDoor(action){
   hearSearchNoise(p,5*T);
   play((p.kind==='slide'?'gate':'door')+(p.target?'Open':'Close'),p.x,p.y,1,P);
   const opened=S.flags.openDoors??={};
+  markResidentDoor(p,false);
   if(p.target){opened[p.key]=1;p.gustAt=environmentTime;}
   else{
     delete opened[p.key];
@@ -17575,11 +17648,12 @@ function tickDoorLeaves(dt){
   if(doorGesture && (doorGesture.time+=dt)>=doorGesture.duration)doorGesture=null;
   closeResidentDoors();
 }
-function resetWinterDoors(opened){
+function resetWinterDoors(opened,byResidents){
   doorGesture=null;
   for(const p of winterPassages)if(p.leaf){
     delete p.gustAt;p.blocked=false;
     p.open=p.target=opened?.[p.key]===1?1:0;
+    p.residentOpen=!!(p.target && byResidents?.[p.key]);
     p.leaf.solid=1-p.target;
   }
 }
@@ -19734,7 +19808,7 @@ function stepOnSnow(e,g,dx,dy,d,tele){
     g.snowDistance=0;return;
   }
   if(d<=.001)return;
-  const scale=e.shoreChild ? .73 : 1, stride=(e.crouch?12:e.sprinting?21:15)*scale;
+  const scale=e.shoreChild ? .73 : 1, stride=(e.crouch?12:e.sprinting?30:22)*scale;
   let distance=(g.snowDistance||0)+d;
   const angle=Math.atan2(dy,dx);
   while(distance>=stride){
@@ -24430,7 +24504,7 @@ function pinWinterSole(e,g,foot,shift,sway){
   // Ступня стоит, пока тело поворачивается над ней, и отпускается, когда
   // поднимается, когда нога дотягивается до края пальто.
   const release=Math.max(foot[2]*2,(Math.abs(angD(e.ang,contact.ang))-.7)/.45,
-    Math.hypot(x-foot[0],y-foot[1])/14,(Math.hypot(x,y)-9.6)/1,
+    (Math.hypot(x,y)-9.6)/1,
     (g.cycle/Math.PI-contact.n-.84)/.16);
   const hold=1-groundEase(release);
   foot[0]=lerp(foot[0],x,hold);foot[1]=lerp(foot[1],y,hold);
@@ -29896,7 +29970,7 @@ const winterProtectedResidents = new Set(['baseMedic','baseChief','baseSeller','
 function winterRestore(d){
   if(benchRest){P.sit=false;P.campRise=null;GAIT.delete(P);benchRest=null;}
   resetStairTurn();resetResidentScenes();
-  winterAlerts.length=0;resetWinterDoors(d.flags?.openDoors);
+  winterAlerts.length=0;resetWinterDoors(d.flags?.openDoors,d.flags?.residentDoors);
   for(const e of ents){const g=GAIT.get(e);if(g)g.surface=g.travel=null;}
   gearSound('meal');heroMove=null;heroLeap=null;painTime=0;
   resetSharedMotion();resetHeroPause();resetRoadMotion();resetShoreMotion();resetPersonalMotion();resetDailyMotion();brushEntry=null;resetBranchContact();coldPuffs.length=loosePowder.length=0;breathDelay=.45;
@@ -30146,7 +30220,8 @@ function sleepWinterHours(hours,waiting=false){
   const blocked=waiting?waitBlock():restBlock();
   if(blocked){msg(blocked,'bad');return;}
   endResidentScene();
-  const foodPerHour=3*rules().hunger,healthPerHour=2;
+  // Во сне голод идёт так же, как наяву: winterTuning.hunger в минуту.
+  const foodPerHour=winterTuning.hunger*60*rules().hunger,healthPerHour=2;
   const slept=waiting?hours:Math.min(hours,S.food/foodPerHour);
   const end=S.min+slept*60;
   // Advance occupied shelters and outdoor residents through any fronts crossed by sleep.
