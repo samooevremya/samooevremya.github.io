@@ -4806,41 +4806,110 @@ shadowStamp.width = shadowStamp.height = 64;
 }
 function groundShadow(g, x, y, rx, ry, angle, length) {
   if (!SHADOWS) return;
-  const sun = cloudSun(x, y);
+  const sun = cloudSun(x, y) * sunReachAt(x, y);
   length *= .3 + .7 * sun;   // под облаком тень короче: остаётся пятно под ногами
   g.save(); g.globalAlpha *= .5 + .5 * sun;   // в пасмурный день тень еле видна
   g.translate(x + SUN_DX * length, y + SUN_DY * length); g.rotate(angle);
   g.drawImage(shadowStamp, -rx, -ry, rx * 2, ry * 2); g.restore();
 }
-// Тень стоящего человека на снегу: ноги, корпус с руками и голова, вытянутые от солнца.
-// Два силуэта: ноги вместе и в шаге. Края мягкие, как от низкого зимнего солнца.
-const figureShadows = [0, 1].map(stride => {
-  const raw = document.createElement('canvas'); raw.width = 96; raw.height = 32;
-  const g = raw.getContext('2d'); g.fillStyle = '#0e121a'; g.lineCap = 'round';
-  const limb = (x0, y0, x1, y1, w) => { g.lineWidth = w; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.strokeStyle = '#0e121a'; g.stroke(); };
-  const spread = stride ? 6.5 : 2.6;
-  limb(6, 16 - spread, 40, 13.6, 5.6); limb(6, 16 + spread, 40, 18.4, 5.6);
-  g.beginPath(); g.ellipse(53, 16, 15, 8.6, 0, 0, Math.PI * 2); g.fill();
-  g.beginPath(); g.ellipse(62, 16, 7, 10.6, 0, 0, Math.PI * 2); g.fill();
-  limb(66, 5.6, 43 + stride * 3, 4.4 - stride, 3.6); limb(66, 26.4, 43 - stride * 3, 27.6 + stride, 3.6);
-  limb(66, 16, 74, 16, 4.5);
-  g.beginPath(); g.arc(79, 16, 6.6, 0, Math.PI * 2); g.fill();
-  const soft = document.createElement('canvas'); soft.width = 96; soft.height = 32;
-  const s = soft.getContext('2d'); s.filter = 'blur(1.3px)'; s.drawImage(raw, 0, 0);
-  return soft;
-});
-// Солнечная тень фигуры и пятно под ногами. На солнце тень длинная и чёткая,
-// под облаком и в пасмурный день остаётся только мягкое пятно под ногами.
-function figureSunShadow(e, height, snow) {
-  const sun = cloudSun(e.x, e.y), day = clamp(1 - darkness() / .5, 0, 1);
-  const cast = sun * day, length = 34 * (.42 + .58 * height);
-  ctx.save(); ctx.rotate(Math.atan2(SUN_DY, SUN_DX));
-  const base = ctx.globalAlpha;
-  if (cast > .02) {
-    const gait = gaitOf(e), stride = gait.moving && gait.phase % 2 === 0 ? 1 : 0;
-    ctx.globalAlpha = base * cast * (.6 - .2 * snow);
-    ctx.drawImage(figureShadows[stride], -3, -8, length + 3, 16);
+// Тень от солнца. Тело — объёмная фигура (ступни, колени, бёдра, корпус, руки,
+// голова), каждая точка сдвинута по лучу на свою высоту. Ноги и руки идут по фазе
+// шага, корпус поворачивается с человеком, поэтому тень меняется плавно, как в жизни.
+const SUN_RUN = 1.13;   // длина тени на пиксель высоты (как у домов и деревьев)
+function sunAxis() { const r = Math.hypot(SUN_DX, SUN_DY); return [SUN_DX / r, SUN_DY / r]; }
+function figureStature(e) {
+  return e === P && !e.crouch && !e.wounded ? winterSeatRise(e) : e.campRise ?? (e.sit || e.crouch || e.wounded ? 0 : 1);
+}
+function figureShadeShape(g, e, height = figureStature(e), ox = e.x, oy = e.y) {
+  const q = GAIT.get(e) || motionIdle, [ux, uy] = sunAxis();
+  const low = Math.max(q.low || 0, e.crouch ? 1 : 0), zk = 1 - .3 * low - .3 * (1 - height) * (1 - low);
+  const a = e.ang, fx = Math.cos(a), fy = Math.sin(a), sx = -fy, sy = fx;
+  const tr = a + (q.hips || 0), tx = Math.cos(tr), ty = Math.sin(tr);
+  const swing = Math.sin(q.cycle || 0) * (q.stepReach || 4) * 1.15 * (q.drive || 0);
+  // Точка тела: вперёд, вбок, по ходу шага и высота над снегом.
+  const at = (along, side, step, z) => [ox + fx * along + sx * side + tx * step + ux * z * zk * SUN_RUN,
+    oy + fy * along + sy * side + ty * step + uy * z * zk * SUN_RUN];
+  const line = (w, ...pts) => { g.lineWidth = w; g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke(); };
+  g.lineCap = g.lineJoin = 'round';
+  const bend = low * 3 + (1 - height) * 5;
+  for (const side of [-1, 1]) {
+    const lift = Math.max(0, Math.cos(q.cycle || 0) * side) * 2 * (q.drive || 0);
+    line(4.4, at(0, side * 3, side * swing, lift), at(bend, side * 3.2, side * swing * .5, 8), at(0, side * 3, 0, 15));
   }
+  // Корпус от бёдер к плечам. Ширина поперёк луча: плечи с рюкзаком или бок.
+  // Плечи покатые: от груди край скругляется вниз к рукам и сходится к шее.
+  const nx = -uy, ny = ux, across = Math.max(7, Math.abs(sx * nx + sy * ny) * 13 + Math.abs(fx * nx + fy * ny) * 9);
+  const edge = (w, z) => { const [x, y] = at(0, 0, 0, z); return [[x - nx * w / 2, y - ny * w / 2], [x + nx * w / 2, y + ny * w / 2]]; };
+  const [h0, h1] = edge(7.5, 14), [c0, c1] = edge(across * .94, 20.6), [k0, k1] = edge(across, 23.4);
+  const [r0, r1] = edge(across * .5, 25.4), [n0, n1] = edge(3.6, 26.2);
+  g.beginPath(); g.moveTo(...h0); g.lineTo(...c0);
+  g.quadraticCurveTo(...k0, ...r0); g.lineTo(...n0); g.lineTo(...n1); g.lineTo(...r1);
+  g.quadraticCurveTo(...k1, ...c1); g.lineTo(...h1); g.closePath(); g.fill();
+  const armed = (e === P ? S.weapon : e.wpn) && (e === P ? S.weapon : e.wpn) !== 'hands';
+  for (const side of [-1, 1]) {
+    const hand = armed ? at(7, side * 2, 0, 18) : at(0, side * 7, -side * swing * .8, 13);
+    line(3, at(0, side * 5.6, 0, 22.2), hand);
+  }
+  if (armed) line(2.2, at(2, 0, 0, 21), at(16, 0, 0, 20));
+  line(3, at(0, 0, 0, 24), at(0, 0, 0, 26.5));
+  const [hx, hy] = at(low * 2, 0, 0, 29.8);
+  g.beginPath(); g.ellipse(hx, hy, 3.8 * (1 + .5 * zk), 3.6, Math.atan2(uy, ux), 0, Math.PI * 2); g.fill();
+}
+// Тень зверя: корпус на ногах, шея с головой, у волка хвост.
+function wildShadeShape(g, e) {
+  const a = wildAnatomy[e.species]; if (!a) return;
+  const q = e.gait, L = a.length, deer = e.species === 'deer', [ux, uy] = sunAxis();
+  const h = q?.heading ?? e.ang, fx = Math.cos(h), fy = Math.sin(h), sx = -fy, sy = fx;
+  const phase = q ? q.phase * 2 * Math.PI : 0, drive = q?.drive || 0;
+  const at = (along, side, z) => [e.x + fx * along + sx * side + ux * z * SUN_RUN, e.y + fy * along + sy * side + uy * z * SUN_RUN];
+  const line = (w, ...pts) => { g.lineWidth = w; g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke(); };
+  g.lineCap = g.lineJoin = 'round';
+  const leg = deer ? 15 : 9, body = deer ? 17 : 12;
+  for (const [along, off] of [[L * .3, 0], [-L * .3, Math.PI]]) for (const side of [-1, 1]) {
+    const step = Math.sin(phase + off + (side > 0 ? Math.PI : 0)) * 3.2 * drive;
+    line(deer ? 2.2 : 2.6, at(along + step, side * 2.4, 0), at(along, side * 2.2, leg));
+  }
+  line(deer ? 8 : 7, at(-L * .4, 0, body), at(L * .3, 0, body));
+  line(deer ? 3.6 : 4.2, at(L * .3, 0, body), at(L * .46, 0, deer ? body + 10 : body + 1));
+  const [hx, hy] = at(L * .5, 0, deer ? body + 11 : body + 1);
+  g.beginPath(); g.ellipse(hx, hy, deer ? 4.6 : 4.2, 3, h, 0, Math.PI * 2); g.fill();
+  if (!deer) line(2.4, at(-L * .4, 0, body - 1), at(-L * .56, 0, body - 5));
+}
+// Кто отбрасывает тень на снег из общего слоя теней: на земле, на улице, днём.
+function figureShadesOnGround(e) {
+  if (!e.alive || winterFloor(e.x, e.y) || e.towerHeight > 0 || e.captive) return false;
+  if (e === P && (S.flags.onLookout || S.flags.stationDeck || bedRest || P.towerTravel)) return false;
+  if (e.kind === 'human') return !(e.garrisonIndex != null && sleeping.get(e) > .15);
+  return !!(wildAnatomy[e.species] && district.images[e.species]);
+}
+function drawFigureShades(g, vx, vy, vw, vh) {
+  let any = false;
+  g.fillStyle = g.strokeStyle = '#404f60';
+  for (const e of ents) {
+    if (e.x < vx - 70 || e.x > vx + vw + 20 || e.y < vy - 70 || e.y > vy + vh + 20 || !figureShadesOnGround(e)) continue;
+    if (e.kind === 'human') figureShadeShape(g, e); else wildShadeShape(g, e);
+    any = true;
+  }
+  return any;
+}
+// Пятно под ногами — есть всегда. Тень от солнца лежит в общем слое теней (sky.js),
+// кроме героя на вышке, мосту или лестнице: там она падает на настил под ним.
+const figureScratch = document.createElement('canvas'); figureScratch.width = figureScratch.height = 160;
+function figureSunShadow(e, height, snow) {
+  // На открытой западной вышке над человеком ничего нет: тени деревьев внизу его не касаются.
+  // Часовые военной вышки стоят под крышей будки и солнца не получают.
+  const open = e === P && S.flags.onLookout ? 1 : e.towerHeight > 0 ? 0 : sunReachAt(e.x, e.y);
+  const sun = cloudSun(e.x, e.y) * open, day = clamp(1 - darkness() / .5, 0, 1);
+  const cast = sun * day;
+  const base = ctx.globalAlpha;
+  if (cast > .02 && !figureShadesOnGround(e)) {
+    const s = figureScratch.getContext('2d');
+    s.setTransform(1, 0, 0, 1, 0, 0); s.clearRect(0, 0, 160, 160);
+    s.fillStyle = s.strokeStyle = '#1c232d'; figureShadeShape(s, e, height, 50, 50);
+    ctx.globalAlpha = base * cast * (.48 - .16 * snow);
+    ctx.drawImage(figureScratch, -50, -50);
+  }
+  ctx.save(); ctx.rotate(Math.atan2(SUN_DY, SUN_DX));
   ctx.globalAlpha = base * (.42 + .2 * (1 - cast)) * (1 - .35 * snow);
   ctx.drawImage(shadowStamp, -11, -9, 22 + 4 * cast, 18);
   ctx.restore();
@@ -4851,7 +4920,7 @@ figureC.width = figureC.height = 192;   // 96 мировых пикселей п
 const figureCtx = figureC.getContext('2d');
 function drawLitHuman(e) {
   const landing=landingExposure(e);
-  const height = e===P && !e.crouch && !e.wounded ? winterSeatRise(e) : e.campRise ?? (e.sit || e.crouch || e.wounded ? 0 : 1);
+  const height = figureStature(e);
   // На болоте под ногами мокрое пятно, а тень от солнца падает как везде.
   if(swampAt(e.x,e.y))shoreEllipse(ctx,e.x+1,e.y+2,12,7,'#26343250',.15);
   if(!(e.garrisonIndex!=null && sleeping.get(e)>.15) && !(e===P && bedRest) && !(dailyMotion && e===P && (rising || S.flags.flatStory?.stage==='wake' && dE(e,flatPoint(2,2.95,2.95))<9))){
@@ -12391,6 +12460,121 @@ function paintIcicles(g,len,rand){
   }
 }
 
+// Тени от солнца у неподвижных уличных предметов: заборы, бетонные стены,
+// ящики, скамейки, столбы с табличками, труба насосной, генератор и вышки.
+// Каждая точка предмета сдвигается по лучу на свою высоту (как тень человека),
+// и всё запекается в теневой слой куска земли вместе с тенями домов и деревьев.
+// Поэтому облака гасят эти тени так же, а в тени дома они не двоятся.
+const sceneryShadeTone='#404f60';
+function sunShift(z){const [ux,uy]=sunAxis();return [ux*z*SUN_RUN,uy*z*SUN_RUN];}
+// Ящик на земле: прямоугольник основания, протянутый по лучу на высоту z.
+function sunBoxShade(g,x,y,w,h,z,base=0){
+  const [ax,ay]=sunShift(base),[vx,vy]=sunShift(z);
+  g.beginPath();
+  g.moveTo(x+ax,y+ay);g.lineTo(x+w+ax,y+ay);g.lineTo(x+w+vx,y+vy);
+  g.lineTo(x+w+vx,y+h+vy);g.lineTo(x+vx,y+h+vy);g.lineTo(x+ax,y+h+ay);g.closePath();
+  g.fill();
+}
+function sunPostShade(g,x,y,z0,z1,w){
+  const [ax,ay]=sunShift(z0),[bx,by]=sunShift(z1);
+  g.lineWidth=w;g.lineCap='round';g.beginPath();g.moveTo(x+ax,y+ay);g.lineTo(x+bx,y+by);g.stroke();
+}
+const sceneryShadeMasks=new WeakMap();
+function sceneryShadeMask(art){
+  let c=sceneryShadeMasks.get(art);
+  if(!c){
+    c=winterCanvas(art.width,art.height);const b=c.getContext('2d');
+    b.drawImage(art,0,0);b.globalCompositeOperation='source-in';
+    b.fillStyle=sceneryShadeTone;b.fillRect(0,0,c.width,c.height);sceneryShadeMasks.set(art,c);
+  }
+  return c;
+}
+// Пролёт забора — вертикальная плоскость: низ стоит на снегу, верх уходит по лучу.
+// Штакетник и сетка дают просветы, потому что тень рисуется по их же силуэту.
+function sunPanelShade(g,p){
+  const h=p.concrete?43:p.wood?28:43,d=p.span/2;
+  const vx=p.vertical?0:1,vy=p.vertical?1:0,x=p.x-vx*d,y=p.y-vy*d;
+  const [sx,sy]=sunShift(h);
+  g.save();g.transform(vx,vy,-sx/h,-sy/h,x+sx,y+sy);
+  g.drawImage(sceneryShadeMask(p.panel),0,0,p.span+.3,h);g.restore();
+  sunPostShade(g,x,y,0,h,p.wood?3.6:4.4);
+}
+// Наблюдательная вышка: четыре ноги, настил, будка или ветровой щит и марш к настилу.
+// Тень высокой вышки ложится далеко, поэтому её край мягче.
+function sunTowerShade(g,x,y,legs,deck,rise,hut,flight){
+  for(const [a,b] of legs)sunPostShade(g,x+a,y+b,0,rise,5);
+  sunBoxShade(g,x-deck,y-deck,2*deck,2*deck,rise+3,rise);
+  if(hut)sunBoxShade(g,x-hut,y-hut,2*hut,2*hut,rise+43,rise+3);
+  if(!flight)return;
+  g.save();g.globalAlpha*=.72;
+  const [from,to,width]=flight,[fx,fy]=sunShift(from[2]),[tx,ty]=sunShift(to[2]);
+  const dx=to[0]-from[0],dy=to[1]-from[1],len=Math.hypot(dx,dy),nx=-dy/len*width/2,ny=dx/len*width/2;
+  g.beginPath();
+  g.moveTo(x+from[0]+fx+nx,y+from[1]+fy+ny);g.lineTo(x+to[0]+tx+nx,y+to[1]+ty+ny);
+  g.lineTo(x+to[0]+tx-nx,y+to[1]+ty-ny);g.lineTo(x+from[0]+fx-nx,y+from[1]+fy-ny);g.closePath();g.fill();
+  g.restore();
+}
+// Западная вышка открытая: сзади ветровой щит, по краям перила.
+function sunLookoutShade(g){
+  const t=lookout,h=t.half,top=t.rise;
+  sunTowerShade(g,t.x,t.y,[[-h,-h],[h,-h],[-h,h],[h,h]],h,top,0,[[0,h+t.run,0],[0,h,top],t.width]);
+  const [ax,ay]=sunShift(top),[bx,by]=sunShift(top+23);
+  g.beginPath();g.moveTo(t.x-h+ax,t.y-h+ay);g.lineTo(t.x+h+ax,t.y-h+ay);
+  g.lineTo(t.x+h+bx,t.y-h+by);g.lineTo(t.x-h+bx,t.y-h+by);g.closePath();g.fill();
+  g.lineWidth=3;g.beginPath();
+  g.moveTo(t.x-h+bx,t.y-h+by);g.lineTo(t.x-h+bx,t.y+h+by);g.lineTo(t.x+h+bx,t.y+h+by);g.lineTo(t.x+h+bx,t.y-h+by);g.stroke();
+}
+// Сложный предмет рисуется целиком в отдельный холст и ложится на снег одним
+// слоем: там, где ноги, настил и марш перекрываются, тень не темнеет вдвойне.
+let sceneryShadeScratch=null;
+function sceneryShadeLayer(g,x,y,reach,paint){
+  const m=g.getTransform(),unit=m.a,size=Math.ceil(2*reach*unit);
+  const c=sceneryShadeScratch ||= winterCanvas(size,size),b=c.getContext('2d');
+  if(c.width<size){c.width=c.height=size;}
+  b.setTransform(1,0,0,1,0,0);b.clearRect(0,0,c.width,c.height);
+  b.setTransform(unit,0,0,unit,(reach-x)*unit,(reach-y)*unit);
+  b.fillStyle=b.strokeStyle=sceneryShadeTone;paint(b);
+  g.save();g.setTransform(1,0,0,1,0,0);
+  g.filter=`blur(${(3*unit).toFixed(2)}px)`;g.globalAlpha=.44;
+  g.drawImage(c,0,0,size,size,m.a*(x-reach)+m.e,m.d*(y-reach)+m.f,size,size);g.restore();
+}
+function paintScenerySunShadow(g,p){
+  if(!SHADOWS || p.underDeck || p.garrisonRoof)return;
+  if(p.westDeck){sceneryShadeLayer(g,lookout.x,lookout.y,lookout.half+lookout.run+180,sunLookoutShade);return;}
+  if(p.garrisonDeck){
+    const {x,y,rise}=garrisonTower;
+    sceneryShadeLayer(g,x,y,300,b=>{
+      sunTowerShade(b,x,y,[[-29,-28],[29,-28],[-29,28],[29,28]],38,rise,32,null);
+      const flight=towerFlight;
+      b.lineWidth=22;b.lineCap='butt';b.globalAlpha=.72;
+      for(let i=1;i<flight.length;i++){
+        const [a,c,z0]=flight[i-1],[u,v,z1]=flight[i],[ax,ay]=sunShift(z0),[bx,by]=sunShift(z1);
+        b.beginPath();b.moveTo(x+a+ax,y+c+ay);b.lineTo(x+u+bx,y+v+by);b.stroke();
+      }
+    });
+    return;
+  }
+  g.save();g.fillStyle=g.strokeStyle=sceneryShadeTone;
+  const unit=g.getTransform().a;
+  g.globalAlpha=.44;
+  // Пролёты забора идут сотнями: их тень у самого основания и так резкая, без размытия.
+  if(p.panel)sunPanelShade(g,p);
+  else if(p.item && !winterFloor(p.x,p.y)){
+    const o=p.item;g.filter=`blur(${(1.2*unit).toFixed(2)}px)`;
+    if(o.k==='waypost'){sunPostShade(g,p.x,p.y,0,p.height,3.4);sunPostShade(g,p.x,p.y,p.height-9,p.height,9);}
+    else if(o.k==='waterMain'){
+      // Труба лежит на опорах: тень полосой отходит от неё, опоры дают короткие штрихи.
+      sunBoxShade(g,o.x,o.y,o.w,o.h,p.height,p.height-8);
+      for(const f of objs)if(f.k==='pipeFoot')sunBoxShade(g,f.x+2,f.y+2,f.w-4,f.h-4,p.height-8);
+    }else if(o.k==='crate' || o.k==='roomFitting' || o.k==='pumpMachinery'){
+      // Скамейка стоит на ножках: под сиденьем свет проходит, тень — от доски.
+      const legs=o.fitting==='bench'?p.height*.6:0;
+      sunBoxShade(g,o.x+1,o.y+1,o.w-2,o.h-2,p.height,legs);
+    }
+  }
+  g.restore();
+}
+
 // Небо: солнечно, малооблачно или облачно. Облачность берётся из того же
 // календаря, что и снегопады (зерно S.flags.snowSeed), поэтому в сохранении
 // ничего нового нет. Перед снегопадом и во время него небо затянуто, в метель
@@ -12474,35 +12658,80 @@ function skyMaskFor(vx,vy,vw,vh){
 // отдельным слоем (atlasTerrainChunk).
 // На солнце слой виден целиком, в тени облака гаснет, в пасмурный день его нет.
 const castShadeC=winterCanvas(1,1);
+const figureShadeC=winterCanvas(1,1),shadeMaskC=winterCanvas(1,1);
+// Жёсткая маска тени предметов: слабая тень кроны тоже целиком гасит тень человека.
+// Собирается один раз на кусок земли.
+function occlusionMask(c){
+  if(!c.occlusionMask){
+    const m=winterCanvas(c.occlusion.width,c.occlusion.height),g=m.getContext('2d');
+    g.globalCompositeOperation='lighter';for(let k=0;k<5;k++)g.drawImage(c.occlusion,0,0);
+    c.occlusionMask=m;
+  }
+  return c.occlusionMask;
+}
 function drawCastShadows(g,vx,vy,vw,vh){
   if(!SHADOWS)return;
   const cover=skyNow(),day=clamp(1-darkness()/.5,0,1);
   const clear=cover<.03;
-  let target=g;
-  if(!clear){
-    const w=Math.ceil(vw/2)+2,h=Math.ceil(vh/2)+2;
-    if(castShadeC.width!==w || castShadeC.height!==h){castShadeC.width=w;castShadeC.height=h;}
-    target=castShadeC.getContext('2d');
-    target.setTransform(1,0,0,1,0,0);target.clearRect(0,0,w,h);
-    target.setTransform(.5,0,0,.5,-vx/2,-vy/2);
-  }
+  // Все тени от солнца собираются в одном слое в половинном разрешении: там, где
+  // тени пересекаются, снег не темнеет дважды, а облака гасят их разом.
+  const w=Math.ceil(vw/2)+2,h=Math.ceil(vh/2)+2;
+  for(const c of [castShadeC,figureShadeC,shadeMaskC])if(c.width!==w || c.height!==h){c.width=w;c.height=h;}
+  const target=castShadeC.getContext('2d');
+  target.setTransform(1,0,0,1,0,0);target.clearRect(0,0,w,h);
+  target.setTransform(.5,0,0,.5,-vx/2,-vy/2);
+  const shadeChunks=[];
   for(let j=Math.floor(vy/atlasChunk);j<Math.ceil((vy+vh)/atlasChunk);j++)
     for(let i=Math.floor(vx/atlasChunk);i<Math.ceil((vx+vw)/atlasChunk);i++){
       const c=atlasChunks.get(i+','+j);
       // Без запаса в один пиксель: на стыке кусков тень не ложится дважды.
       if(!c?.shadow)continue;
       target.drawImage(c.shadow,0,0,atlasChunk/2,atlasChunk/2,i*atlasChunk,j*atlasChunk,atlasChunk,atlasChunk);
-      // Under a clear sky the shadows are deep and crisp.
-      if(clear && day>0){target.save();target.globalAlpha=.45*day;target.drawImage(c.shadow,0,0,atlasChunk/2,atlasChunk/2,i*atlasChunk,j*atlasChunk,atlasChunk,atlasChunk);target.restore();}
+      shadeChunks.push({chunk:c,ox:i*atlasChunk,oy:j*atlasChunk});
     }
-  if(clear)return;
-  const m=skyMaskFor(vx,vy,vw,vh);
-  target.save();target.globalCompositeOperation='destination-in';
-  target.drawImage(skyMask.sun,m.x,m.y,m.w,m.h);target.restore();
-  g.drawImage(castShadeC,vx,vy,castShadeC.width*2,castShadeC.height*2);
-  // Patches of sun between the clouds get the same depth as a clear day.
-  const open=clamp((.88-cover)/.4,0,1)*day;
-  if(open>0){g.save();g.globalAlpha=.45*open;g.drawImage(castShadeC,vx,vy,castShadeC.width*2,castShadeC.height*2);g.restore();}
+  // Люди и звери на солнце. Где уже лежит тень дома, дерева или забора, их тени нет:
+  // туда солнце не достаёт.
+  if(day>0 && cover<=.88){
+    const f=figureShadeC.getContext('2d');
+    f.setTransform(1,0,0,1,0,0);f.clearRect(0,0,w,h);
+    f.setTransform(.5,0,0,.5,-vx/2,-vy/2);
+    if(drawFigureShades(f,vx,vy,vw,vh)){
+      const m=shadeMaskC.getContext('2d');
+      m.setTransform(1,0,0,1,0,0);m.clearRect(0,0,w,h);
+      m.setTransform(.5,0,0,.5,-vx/2,-vy/2);
+      for(const c of shadeChunks)m.drawImage(occlusionMask(c.chunk),0,0,atlasChunk/2,atlasChunk/2,c.ox,c.oy,atlasChunk,atlasChunk);
+      f.setTransform(1,0,0,1,0,0);f.globalCompositeOperation='destination-out';f.drawImage(shadeMaskC,0,0);
+      f.globalCompositeOperation='source-over';
+      target.save();target.setTransform(1,0,0,1,0,0);target.globalAlpha=.42;target.drawImage(figureShadeC,0,0);target.restore();
+    }
+  }
+  if(!clear){
+    const m=skyMaskFor(vx,vy,vw,vh);
+    target.save();target.globalCompositeOperation='destination-in';
+    target.drawImage(skyMask.sun,m.x,m.y,m.w,m.h);target.restore();
+  }
+  g.drawImage(castShadeC,vx,vy,w*2,h*2);
+  // Under a clear sky and in patches of sun between the clouds the shadows are deep and crisp.
+  const open=(clear?1:clamp((.88-cover)/.4,0,1))*day;
+  if(open>0){g.save();g.globalAlpha=.45*open;g.drawImage(castShadeC,vx,vy,w*2,h*2);g.restore();}
+}
+// Доля прямого солнца в точке: 0 в тени дома, дерева или крупного предмета, 1 на открытом
+// снегу. Слой теней куска земли читается один раз, в мелкой сетке.
+function sunReachAt(x,y){
+  if(!SHADOWS)return 1;
+  const i=Math.floor(x/atlasChunk),j=Math.floor(y/atlasChunk),c=atlasChunks.get(i+','+j);
+  if(!c?.occlusion)return 1;
+  if(!c.shadeGrid){
+    const s=c.occlusion,d=s.getContext('2d').getImageData(0,0,s.width,s.height).data,n=Math.ceil(s.width/2);
+    const grid=new Uint8Array(n*n);
+    for(let v=0;v<n;v++)for(let u=0;u<n;u++){
+      let a=0;for(const [p,q] of [[0,0],[1,0],[0,1],[1,1]]){const X=Math.min(s.width-1,u*2+p),Y=Math.min(s.height-1,v*2+q);a+=d[(Y*s.width+X)*4+3];}
+      grid[v*n+u]=a>>2;
+    }
+    c.shadeGrid=grid;c.shadeSize=n;
+  }
+  const n=c.shadeSize,u=clamp(Math.floor((x-i*atlasChunk)/4),0,n-1),v=clamp(Math.floor((y-j*atlasChunk)/4),0,n-1);
+  return 1-clamp((c.shadeGrid[v*n+u]/255-.06)/.16,0,1);
 }
 // Тени облаков на земле, крышах и людях; в пасмурный день — ровный серый день.
 function drawSkyShade(vx,vy,vw,vh){
@@ -19504,8 +19733,10 @@ function salvageIcon(id){
 // The photographed fittings keep their grain, welds and chipped enamel. Height is
 // measured from the feet in each image. Only elevated parts move against the snow.
 const equipmentProfile={
-  swing:{rise:75,front:14},slide:{rise:56,front:26},
-  roundabout:{rise:29,front:26},seesaw:{rise:33,front:6}
+  // tall — высота верхней точки над снегом в тех же единицах, что и рост человека (30).
+  // lift — на какую долю высоты снимка верхняя точка поднята над своим местом на снегу.
+  swing:{rise:75,front:14,tall:37,lift:.71},slide:{rise:56,front:26,tall:33,lift:.45},
+  roundabout:{rise:29,front:26,tall:13,lift:.2},seesaw:{rise:33,front:6,tall:17,lift:.67}
 };
 const yardEquipment=new Set(Object.keys(equipmentProfile));
 // Contact points measured on each sprite, in normalized image coordinates.
@@ -19531,7 +19762,8 @@ function paintYardFooting(g,p,foreground){
 function paintWornYardSnow(g,p){
   const snow=district.images.landingWear,scrape=district.images.swingWear;
   g.save();g.translate(p.x,p.y);
-  g.globalAlpha*=.78;
+  // Утоптанный снег светлее тени: серые пятна не должны читаться как тень под снарядом.
+  g.globalAlpha*=.42;
   if(p.key==='swing'){
     g.rotate(-.04);
     g.drawImage(scrape,-35,-22,30,62);g.drawImage(scrape,6,-28,29,69);
@@ -19587,22 +19819,23 @@ function prepareYardEquipment(p,source){
     }
   }
   g.putImageData(pixels,0,0);
-  const shadow=winterCanvas(w+pad*2,h+pad*2),sg=shadow.getContext('2d');
-  const mask=sg.createImageData(shadow.width,shadow.height);
+  // Тень от солнца: точку снимка опускаем на снег под ней (rel·drop), затем
+  // сдвигаем по лучу на её высоту, как у человека, забора и дома.
+  const tall=cfg.tall ?? cfg.rise*.5,drop=(cfg.lift ?? cfg.rise*.64/p.height)*h;
+  const [ux,uy]=sunShift(tall*scale),shadePad=Math.ceil(Math.hypot(ux,uy))+12;
+  const shadow=winterCanvas(w+shadePad*2,h+shadePad*2),sg=shadow.getContext('2d');
+  sg.fillStyle=sceneryShadeTone;
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
     const i=y*w+x,rel=equipmentHeight(p.key,x/w,y/h);
     z[i]=rel;
-    if(rgba[i*4+3]<18)continue;
-    // Project the point down onto the snow, then away from the winter sun.
-    const px=pad+x+Math.round(rel*cfg.rise*.34*scale);
-    const py=pad+y+Math.round(rel*cfg.rise*.64*scale);
-    if(px>=shadow.width || py>=shadow.height)continue;
-    const j=(py*shadow.width+px)*4;
-    mask.data[j]=52;mask.data[j+1]=63;mask.data[j+2]=74;mask.data[j+3]=rgba[i*4+3];
+    if(rgba[i*4+3]<40)continue;
+    const below=y+1<h?equipmentHeight(p.key,x/w,(y+1)/h):rel;
+    // Соседняя строка снимка ложится ниже на разницу высот: тянем пятно до неё.
+    const run=Math.abs((below-rel)*(drop+uy))+1.2;
+    sg.fillRect(shadePad+x+rel*ux,shadePad+y+rel*(drop+uy),1.4,run);
   }
-  sg.putImageData(mask,0,0);
   const out=winterCanvas(w+pad*2,h+pad*2),og=out.getContext('2d');
-  p.yard={w,h,pad,shadowPad:pad,scale,rgba,z,grounded:c,shadow,out,og,pixels:og.createImageData(out.width,out.height)};
+  p.yard={w,h,pad,shadowPad:shadePad,scale,rgba,z,grounded:c,shadow,out,og,pixels:og.createImageData(out.width,out.height)};
   p.foot=1-cfg.front/p.height;p.depth=p.y+cfg.front;
 }
 // Project opaque sprite samples from their measured height. Openings between rails and chains pass light.
@@ -19632,7 +19865,7 @@ function paintEquipment(g,p,mapView,shadow=false){
   const a=p.yard,cfg=p.shoreWork || equipmentProfile[p.key];
   const x=p.x-p.width/2,y=p.y-p.foot*p.height;
   if(shadow){
-    g.save();g.globalAlpha*=.25;g.filter='blur(1.6px)';
+    g.save();g.globalAlpha*=.44;g.filter=`blur(${(1.2*a.scale*g.getTransform().a).toFixed(2)}px)`;
     g.drawImage(a.shadow,x-a.shadowPad/a.scale,y-a.shadowPad/a.scale,a.shadow.width/a.scale,a.shadow.height/a.scale);g.restore();return;
   }
   const swinging=p.key==='swing' && !mapView && swingWind>.012;
@@ -24502,6 +24735,13 @@ function preparePropShadows(){
     g.drawImage(prop.exposed||image,0,0,c.width,c.height);g.globalCompositeOperation='source-in';
     g.fillStyle='#344453';g.fillRect(0,0,c.width,c.height);prop.shadow=c;
   }
+  // Низкий предмет, ниже пояса (качалка, карусель, вертел, лодка во льду), не закрывает
+  // человека, который стоит за ним: сверху видны голова и плечи. Слой меняется у его
+  // дальнего края, а не у ближнего.
+  for(const prop of atlasProps)if(prop.worldHeight<=33){
+    const reach=Math.max(prop.foot*prop.height*Math.abs(Math.cos(prop.angle)),Math.abs(Math.sin(prop.angle))*prop.width/2);
+    prop.depth=prop.y-reach+4;
+  }
   atlasProps.sort((a,b)=>a.depth-b.depth);
 }
 // Follow the lower silhouette column by column: the straight stern, pointed bow
@@ -24913,6 +25153,10 @@ function atlasTerrainChunk(cx,cy,pad=0){
   // Тени от солнца — отдельный слой в половинном разрешении: облака гасят его (sky.js).
   const shade=winterCanvas(Math.ceil(c.width/2),Math.ceil(c.height/2)),sg=shade.getContext('2d');
   sg.setTransform(.5,0,0,.5,-l/2,-t/2);c.shadow=shade;
+  // Отдельно — только тени от предметов (деревья, дома, заборы): в них не достаёт
+  // солнце, и там гаснут тени людей. Светотень сугробов сюда не входит.
+  const occlusion=winterCanvas(shade.width,shade.height),og=occlusion.getContext('2d');
+  og.setTransform(.5,0,0,.5,-l/2,-t/2);c.occlusion=occlusion;
   const snow=district.surface.powder;
   g.fillStyle=snow;g.fillRect(l,t,c.width,c.height);
   for(let j=cy-1;j<=cy+1;j++)for(let i=cx-1;i<=cx+1;i++){
@@ -24950,10 +25194,11 @@ function atlasTerrainChunk(cx,cy,pad=0){
     if(prop.burial)paintFrozenBerth(g,prop);
     else {
       if(prop.key==='netrack' || prop.key==='wood')shelterGround(g,prop);
-      paintPropShadow(sg,prop);
+      paintPropShadow(og,prop);
     }
   }
-  for(const h of HOUSES)if(near(h.x+h.w/2,h.y+h.h/2,(h.w+h.h)*T))paintHouseShadow(sg,h);
+  for(const h of HOUSES)if(near(h.x+h.w/2,h.y+h.h/2,(h.w+h.h)*T))paintHouseShadow(og,h);
+  for(const p of raisedScenery)if(near(p.x/T,p.y/T,(p.radius||p.span||40)+140))paintScenerySunShadow(og,p);
   for(const h of HOUSES)if(h.flat?.n===1 && near(h.x+h.w/2,h.y+h.h,80))apartmentPorch(g,h);
   for(const tree of treesInRect(l-100,t-100,r+100,b+100)){
     const {x,y,size,art}=tree;g.save();g.translate(x,y);
@@ -24963,10 +25208,11 @@ function atlasTerrainChunk(cx,cy,pad=0){
       const u=Math.cos(a)*rad,v=Math.sin(a)*rad*.62;
       beam(g,u,v,u+rand()*3.2-1.6,v+rand()*2.1-1,.55+rand()*.55,'#70674f68');
     }
-    if(SHADOWS){sg.save();sg.translate(x,y);sg.globalAlpha=.32;sg.transform(.91,0,.16,.78,size*.14,size*.15);sg.drawImage(art.shadow,-size/2,-size/2,size,size);sg.restore();}
+    if(SHADOWS){og.save();og.translate(x,y);og.globalAlpha=.32;og.transform(.91,0,.16,.78,size*.14,size*.15);og.drawImage(art.shadow,-size/2,-size/2,size,size);og.restore();}
     g.scale(1,.76);const f=g.createRadialGradient(0,0,1,0,0,size*.19);
     f.addColorStop(0,'#4b4940cf');f.addColorStop(.4,'#64645583');f.addColorStop(1,'transparent');g.fillStyle=f;g.fillRect(-size*.2,-size*.2,size*.4,size*.4);g.restore();
   }
+  sg.save();sg.setTransform(1,0,0,1,0,0);sg.drawImage(occlusion,0,0);sg.restore();
   return c;
 }
 function drawAtlasGround(g,x,y,w,h){
@@ -24988,7 +25234,7 @@ function prefetchAtlasGround(x,y,w,h){
   const cx=x+w/2,cy=y+h/2,hd=atlasHeading;
   if(hd.cx!==null){hd.x=hd.x*.9+(cx-hd.cx)*.1;hd.y=hd.y*.9+(cy-hd.cy)*.1;}
   hd.cx=cx;hd.cy=cy;
-  if(atlasRaster){const sink=atlasSink.getContext('2d');sink.drawImage(atlasRaster,0,0,1,1);sink.drawImage(atlasRaster.shadow,0,0,1,1);atlasRaster=null;return;}
+  if(atlasRaster){const sink=atlasSink.getContext('2d');sink.drawImage(atlasRaster,0,0,1,1);sink.drawImage(atlasRaster.shadow,0,0,1,1);sink.drawImage(atlasRaster.occlusion,0,0,1,1);atlasRaster=null;return;}
   const speed=Math.hypot(hd.x,hd.y);
   if(speed<.2 || atlasChunks.size>=36)return;
   const m=atlasChunk/2,ux=hd.x/speed,uy=hd.y/speed;let best=null,near=Infinity;
