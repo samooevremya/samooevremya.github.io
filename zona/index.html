@@ -4023,7 +4023,7 @@ function aiDog(e, dt) {
       }else e.preyV={x:0,y:0};
       e.preyAt={x:t.x,y:t.y,id:t.id};
       const d=Math.max(1,dE(e,t)),away=(e.preyV.x*(t.x-e.x)+e.preyV.y*(t.y-e.y))/d;
-      fleeing=away>35;
+      fleeing=away>35*WOLF_PACE;
       if(e.scentTime>3.4){
         const lead=clamp(d/220,0,.5);
         chase={x:t.x+e.preyV.x*lead,y:t.y+e.preyV.y*lead};
@@ -4036,9 +4036,10 @@ function aiDog(e, dt) {
       let speed=172;
       if(e.species==='wolf'){
         // Gather the legs before a lunge; the final step still closes the gap.
-        const top=fleeing?198:172;
-        const finalSpeed=Math.sqrt(2*420*Math.max(0,dE(e,t)-reach))+(e.preyAway||0);
-        speed=Math.min(top,(e.pursuitSpeed||45)+460*dt,Math.max(58,finalSpeed));
+        // Погоня идёт в том же темпе, что и рывок героя (105 вместо 190).
+        const k=WOLF_PACE,top=(fleeing?198:172)*k;
+        const finalSpeed=k*Math.sqrt(2*420*Math.max(0,dE(e,t)-reach))+(e.preyAway||0);
+        speed=Math.min(top,(e.pursuitSpeed||45*k)+460*k*k*dt,Math.max(58*k,finalSpeed));
         e.pursuitSpeed=speed;
       }
       const flank=winterWolf && !fleeing && wolfFlankPoint(e,t);
@@ -4047,7 +4048,7 @@ function aiDog(e, dt) {
     }
     else if (e.cool <= 0) {
       e.cool = fleeing ? rnd(1.1, 1.5) : rnd(0.7, 1.1);
-      if(e.species==='wolf'){e.wolfSnap=.22;e.pursuitSpeed=45;}
+      if(e.species==='wolf'){e.wolfSnap=.22;e.pursuitSpeed=45*WOLF_PACE;}
       hurt(t, rnd(7, 13), e, want);
       e.kx -= Math.cos(want) * 140; e.ky -= Math.sin(want) * 140;
     }
@@ -4566,7 +4567,8 @@ function updatePlayer(dt) {
   const attempt=IN.sprint||IN.runPointer!==null;
   const sprint = !P.winded&&wind>-.25 && powder<.76 && !draggedBody && (IN.sprint || IN.runPointer !== null) && P.st > 0 && !over && ml > 0.1;
   if (sprint) P.crouch = 0; P.sprinting = sprint;
-  const stride=sprint ? 118+72*clamp(1-powder/.76,0,1) : P.crouch ? 62 : 118;
+  // Пешком 4 шага в секунду, бегом 5: ноги успевают ступать в свои следы.
+  const stride=sprint ? 60+45*clamp(1-powder/.76,0,1) : P.crouch ? 36 : 60;
   let sp = stride * (over ? 0.55 : 1) * (1-.55*marshDepth(P.x,P.y));
   if(ml>.08)sp*=(1-.61*powder)*(1-.23*reedDensity(P.x,P.y))*(1-.55*ridgeFooting(P.x,P.y));
   if(draggedBody)sp*=.57;
@@ -4825,7 +4827,7 @@ function figureShadeShape(g, e, height = figureStature(e), ox = e.x, oy = e.y) {
   const low = Math.max(q.low || 0, e.crouch ? 1 : 0), zk = 1 - .3 * low - .3 * (1 - height) * (1 - low);
   const a = e.ang, fx = Math.cos(a), fy = Math.sin(a), sx = -fy, sy = fx;
   const tr = a + (q.hips || 0), tx = Math.cos(tr), ty = Math.sin(tr);
-  const swing = Math.sin(q.cycle || 0) * (q.stepReach || 4) * 1.15 * (q.drive || 0);
+  const swing = Math.sin(q.cycle || 0) * (q.stepReach ? q.stepReach * winterStance(q) * 1.55 : 4.6) * (q.drive || 0);
   // Точка тела: вперёд, вбок, по ходу шага и высота над снегом.
   const at = (along, side, step, z) => [ox + fx * along + sx * side + tx * step + ux * z * zk * SUN_RUN,
     oy + fy * along + sy * side + ty * step + uy * z * zk * SUN_RUN];
@@ -7126,7 +7128,8 @@ function updateHumanMotion(e,g,dx,dy,d,dt,tele){
   const travel=Math.atan2(-g.side,g.forward);
   const hips=walk?clamp(Math.cos(travel)<0?angD(Math.PI,travel):travel,-.84,.84):0;
   g.hips=lerp(g.hips||0,hips,mix);
-  const stride=winterVisibleStride(e,running,speed);
+  // Шаг ног равен настоящему шагу по снегу: одна постановка ноги — один отпечаток.
+  const stride=winterStepLength(e,running,speed);
   let noiseAdvance=0;
   if(walk){
     g.powder=snowAtBoots(e);
@@ -7137,11 +7140,10 @@ function updateHumanMotion(e,g,dx,dy,d,dt,tele){
       const depth=snowDepthAt(e.x-dx,e.y-dy);
       for(const side of [-1,1])loadWinterBoot(e,side,depth);
     }
-    const spacing=winterStepLength(e,running,speed),half=spacing/bodySize(e)*.5;
-    g.printSpacing=spacing;
-    if(e===P && !e.jumpT)noiseAdvance=d*Math.PI/spacing;
-    // Screen-space excursion is independent of both map scale and cadence.
-    const reach=Math.min(half,e.crouch?3.1:running?6.4:4.15);
+    if(e===P && !e.jumpT)noiseAdvance=d*Math.PI/stride;
+    // Опорная нога стоит на снегу, пока тело проходит над ней: за время опоры
+    // ступня уходит назад ровно на пройденный телом путь, без скольжения.
+    const reach=stride/bodySize(e)*.5;
     g.stepReach=lerp(g.stepReach??reach,reach,mix);
   }
   const old=Math.floor(g.cycle/Math.PI);
@@ -7179,22 +7181,6 @@ function updateHumanMotion(e,g,dx,dy,d,dt,tele){
       emitFootfall(surf(e.x-dx*tail,e.y-dy*tail));
     }
   }
-  // Отпечатки на снегу ложатся с настоящей длиной шага (как звук и слух),
-  // а не с шагом анимации ног: тот на ходьбе втрое длиннее.
-  if(walk && !e.jumpT && g.printSpacing){
-    const before=g.printCycle||0,gain=d*Math.PI/g.printSpacing;
-    g.printCycle=before+gain;
-    const angle=Math.atan2(dy,dx),scale=e.shoreChild ? .73 : 1;
-    for(let n=Math.floor(before/Math.PI)+1;n<=Math.floor(g.printCycle/Math.PI);n++){
-      const side=n%2?-1:1,tail=clamp((g.printCycle-n*Math.PI)/gain,0,1),offset=4*scale*side;
-      const point={x:e.x-dx*tail-Math.sin(angle)*offset,y:e.y-dy*tail+Math.cos(angle)*offset};
-      // В глубоком снегу идущий следом ступает в готовые ямки впереди идущего.
-      const trodden=g.powder>=.45 && !running && g.forward>.9 && nearbyPrint(e,point,side);
-      if(trodden){point.x=trodden.x;point.y=trodden.y;}
-      recordHumanFoot(e,point.x,point.y,e.ang,side);
-      if(livingZone && (e===P || inhabited && dE(e,P)<320))leaveBootMark(e,point);
-    }
-  }
   if(!walk || e.jumpT>0 || step===old)return;
   for(let n=old+1;n<=step;n++){
     const side=n%2?-1:1;
@@ -7204,7 +7190,13 @@ function updateHumanMotion(e,g,dx,dy,d,dt,tele){
     const tail=clamp((g.cycle-n*Math.PI)/advance,0,1);
     point.x-=dx*tail;point.y-=dy*tail;
     landSnowStep(e,g,n,point);
+    // В глубоком снегу идущий следом ступает в готовые ямки впереди идущего.
+    const trodden=!g.surface?.steps?.[n%2] && g.powder>=.45 && !running && g.forward>.9 && nearbyPrint(e,point,side);
+    if(trodden){point.x=trodden.x;point.y=trodden.y;}
     g.sole={n,side,x:point.x,y:point.y,ang:e.ang};
+    // Отпечаток ложится там, куда встала нарисованная нога.
+    recordHumanFoot(e,point.x,point.y,e.ang,side);
+    if(livingZone && (e===P || inhabited && dE(e,P)<320))leaveBootMark(e,{x:point.x,y:point.y});
     point.a=e.ang+foot[3];
     if(swampAt(point.x,point.y))marshContact(e,point,n);
     else if(n%2 && lakeReedDensity(point.x,point.y)>.28)play('winterReeds',point.x,point.y,.43);
@@ -10225,7 +10217,8 @@ function stormRoute(e,guide=false){
         if(path)path.push(last);
         const prev=bfsPrev[c],step=tilePoint(prev%MW+.5,Math.floor(prev/MW)+.5);
         const snow=1-.77*forestDepth(step.x,step.y),slush=1-.55*marshDepth(step.x,step.y);
-        seconds+=dE(step,last)/(105*snow*slush*(1-.23*reedDensity(step.x,step.y)));last=step;
+        // Жители идут к укрытию со скоростью 105; герой шагает 60, и запас тот же, что был при 118.
+        seconds+=dE(step,last)/((e===P?105*60/118:105)*snow*slush*(1-.23*reedDensity(step.x,step.y)));last=step;
       }
       seconds+=dE(e,last)/45;
       if(e===P&&weight()>carryLimit())seconds/=.55;
@@ -11825,9 +11818,10 @@ function drawCrownPowder(sprite,x,y,size){
 // Temperatures use Celsius. The world clock advances one game minute per real second.
 const thermalBalance={
   dawn:4,day:8,dusk:18,night:22,dayRange:[-38,-30],nightRange:[-50,-38],roomRange:[-2,5],
-  // Medium difficulty, starter jacket: from full warmth to zero in 120 s at −30 °C and 110 s at −38 °C by day;
-  // the night adds wind without sun: 90 s at −38 °C, 80 s at −50 °C. Dawn and dusk blend the two.
-  warningWindLoss:.25,maxChangePerHour:4,baseCold:-30,lossPerMinute:6000/120,extraLossPerDegree:(6000/110-6000/120)/8,nightLoss:1.22,
+  // Medium difficulty, starter jacket: from full warmth to zero in 236 s at −30 °C and 216 s at −38 °C by day;
+  // the night adds wind without sun: 177 s at −38 °C, 157 s at −50 °C. Dawn and dusk blend the two.
+  // Герой ходит со скоростью 60 вместо прежних 118, поэтому тепла хватает на тот же путь, что и раньше.
+  warningWindLoss:.25,maxChangePerHour:4,baseCold:-30,lossPerMinute:6000/236,extraLossPerDegree:(6000/216-6000/236)/8,nightLoss:1.22,
   roomGainAtMin:.4,roomGainPerDegree:.05,fireGain:1.5,fireRadius:90,
   shelteredColdLoss:.5,frozenDamagePerSecond:2, waterLossMultiplier:2, frostStarts:40,maxFrostArea:1/3
 };
@@ -15563,6 +15557,8 @@ function gunrunnerRumour(e){
 
 /* ===================== волки: стая, огонь, подранки, туши ===================== */
 // Distances are in pixels. The fear radius shrinks as the pack grows bolder.
+// Волк гонится за героем в той же пропорции к его рывку, что и раньше: рывок 105 вместо 190.
+const WOLF_PACE=105/190;
 const wolfRules={
   fear:{fire:3.4*T,light:4.2*T,lightReach:7*T,cone:.8,give:18,shy:30},
   flank:{spread:1.25,ring:150},
@@ -18981,7 +18977,7 @@ function tickColdBreath(dt,heated){
 function snowFromBoot(e,g,cycle,advance){
   if(!advance || !g.powder || g.powder<.18 || dE(P,e)>450)return;
   // Release grains just after the planted toe separates from the ground.
-  const stance=Math.min(.74-.20*g.run+.10*g.low,(7.2+1.8*g.run-1.1*g.low)/(g.stepReach??10));
+  const stance=winterStance(g);
   const release=stance+.20;
   const n=Math.floor(cycle/Math.PI-release);
   if(n<0 || Math.floor((cycle-advance)/Math.PI-release)===n)return;
@@ -24296,23 +24292,21 @@ function winterStepLength(e,running,speed){
   const shortest=maxStride*.53*(1-.23*snowAtBoots(e));
   return clamp(speed*Math.sqrt(scale)/cadence,shortest*scale,maxStride*scale);
 }
-// The coat is foreshortened in the overhead projection. Bound cadence in
-// seconds, then advance by distance so stopping never cycles a boot in place.
-function winterVisibleStride(e,running,speed){
-  const size=bodySize(e),v=speed/Math.sqrt(size);
-  const pace=e.crouch?1.55:e===P && bodyGrip?.phase==='pull'?1.7:
-    running?lerp(2.34,2.96,groundEase((v-96)/68)):lerp(1.55,2.1,groundEase((v-16)/54));
-  return Math.max(9*size,speed*Math.sqrt(size)/pace);
-}
 function winterBootRest(sign,low){return 5.5+sign*.95*(1-low)+.6*low;}
+// Доля шага, пока ступня стоит на снегу. За это время ступня уходит назад ровно
+// на пройденный телом путь, поэтому вынос ноги вперёд ограничен краем пальто:
+// длинный шаг даёт короткую опору, а не ногу из-под полы.
+function winterStance(g){
+  const halfStride=g.stepReach??10,maxReach=4.2-.5*g.run-.8*g.low-.4*Math.abs(g.side||0)-.5*(g.powder||0);
+  return Math.min(.74-.20*g.run+.10*g.low,maxReach/halfStride);
+}
 function winterFoot(g,sign,cycle=g.cycle){
   const phase=(cycle/Math.PI+(sign<0?1:0))%2;
   // The toe stays on the ground while the body passes. The swing leg folds
   // under the coat and travels outward just enough to clear the other boot.
   const halfStride=g.stepReach??10;
-  const maxReach=8.8+1.7*g.run-1.4*g.low;
   // Keep the toe under the hem during the weight transfer.
-  const stance=Math.min(.74-.20*g.run+.10*g.low,maxReach/halfStride);
+  const stance=winterStance(g);
   const reach=halfStride*stance;
   const t=clamp((phase-stance)/(2-stance),0,1);
   const lift=Math.sin(Math.PI*t)**2*g.drive;
