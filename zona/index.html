@@ -5028,6 +5028,10 @@ function fireGroundLight(fire,brightness=1) {
 }
 /* костёр: вытянутые колеблющиеся языки с ярким центром поверх основания из камней */
 function resize() {
+  // При сворачивании браузера и смене ориентации телефон на миг сообщает окно
+  // нулевого размера. Холсты нулевого размера рисовать нельзя: оставляем прежние,
+  // настоящий размер придёт со следующим событием resize.
+  if (!window.innerWidth || !window.innerHeight) return;
   VW = window.innerWidth; VH = window.innerHeight;
   sizeWorldCanvas();
   cv.style.width = VW + 'px'; cv.style.height = VH + 'px';
