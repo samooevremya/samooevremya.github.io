@@ -1717,7 +1717,10 @@ body.berezki #cancel-fire-site{
 #ov.winter-kit #pbody .dlg-pair {
   grid-template-columns:minmax(86px,17%) minmax(0,1fr) minmax(86px,17%);
 }
-#ov.winter-kit #pbody .dlg-main { height:100%; grid-template-rows:minmax(65px,1fr) minmax(0,1.2fr) }
+/* Реплики занимают всё свободное место, ответы — столько, сколько им нужно (не больше половины). */
+#ov.winter-kit #pbody .dlg-main { height:100%; grid-template-rows:minmax(65px,1fr) fit-content(52%) }
+/* Если история длиннее окна, нижний край тает: видно, что дальше есть текст. */
+#ov.winter-kit #pbody .dlg-lines.more { -webkit-mask-image:linear-gradient(#000 calc(100% - 26px),#0003); mask-image:linear-gradient(#000 calc(100% - 26px),#0003) }
 #ov.winter-kit #pbody .dlg-lines { border-width:0 0 1px }
 #ov.winter-kit #pbody .opt { width:100%; text-align:left; padding:7px 12px }
 #ov.winter-kit #pbody .opt.key, #ov.winter-kit #pbody .deal:enabled { border-left:3px solid var(--ochre) }
@@ -1928,7 +1931,7 @@ body.berezki #cancel-fire-site{
   max-width:95%; margin-inline:auto; padding:3px 5px; text-align:center; color:#aeb9bc;
 }
 @media (orientation:landscape) and (max-height:480px) {
-  #ov.winter-kit #pbody .dlg-pair .dlg-main {grid-template-rows:minmax(0,1.24fr) minmax(0,1fr)}
+  #ov.winter-kit #pbody .dlg-pair .dlg-main {grid-template-rows:minmax(0,1fr) fit-content(48%)}
 }
 
 /* Обучение Михалыча: мел, бумага и рамка окна разговора поверх настоящего интерфейса. */
@@ -4630,8 +4633,10 @@ function findInteract() {
     const d = dE(e, P);
     if (d > 60) continue;
     if(e.kind==='human' && !clearNPCShot(P,e,'witness'))continue;
-    if (e.storyMan && !hostile(e, P)) { cand(d,{k:'talk',e,label:'Поговорить: '+e.name}); continue; }
-    if (e.kind === 'human' && !hostile(e, P) && !e.tgt && e.fac !== 'trader') cand(d, { k: 'talk', e: e, label: 'Поговорить: ' + e.name });
+    // Житель прямо перед героем важнее ящика у его ног: подошёл к человеку — значит, к нему.
+    const facing = e.kind === 'human' && d < 44 ? 20 * clamp((Math.cos(angD(P.ang, Math.atan2(e.y - P.y, e.x - P.x))) - .2) / .5, 0, 1) : 0;
+    if (e.storyMan && !hostile(e, P)) { cand(d - facing,{k:'talk',e,label:'Поговорить: '+e.name}); continue; }
+    if (e.kind === 'human' && !hostile(e, P) && !e.tgt && e.fac !== 'trader') cand(d - facing, { k: 'talk', e: e, label: 'Поговорить: ' + e.name });
   }
   for (const o of objs) {
     if (o.k === 'locker') {
@@ -4847,8 +4852,9 @@ const figureCtx = figureC.getContext('2d');
 function drawLitHuman(e) {
   const landing=landingExposure(e);
   const height = e===P && !e.crouch && !e.wounded ? winterSeatRise(e) : e.campRise ?? (e.sit || e.crouch || e.wounded ? 0 : 1);
+  // На болоте под ногами мокрое пятно, а тень от солнца падает как везде.
   if(swampAt(e.x,e.y))shoreEllipse(ctx,e.x+1,e.y+2,12,7,'#26343250',.15);
-  else if(!(e.garrisonIndex!=null && sleeping.get(e)>.15) && !(e===P && bedRest) && !(dailyMotion && e===P && (rising || S.flags.flatStory?.stage==='wake' && dE(e,flatPoint(2,2.95,2.95))<9))){
+  if(!(e.garrisonIndex!=null && sleeping.get(e)>.15) && !(e===P && bedRest) && !(dailyMotion && e===P && (rising || S.flags.flatStory?.stage==='wake' && dE(e,flatPoint(2,2.95,2.95))<9))){
     ctx.save();
     if(SHADOWS){
       const snow=snowAtBoots(e),room=winterFloor(e.x,e.y);
@@ -6021,6 +6027,9 @@ function drawDialog2() {
   if (!solo) box.appendChild(identity(panel.card));
   pbody.appendChild(box);
   L.scrollTop=0;
+  // Подсказка «дальше есть текст», пока низ истории не виден.
+  const more=()=>L.classList.toggle('more',L.scrollTop+L.clientHeight<L.scrollHeight-4);
+  L.addEventListener('scroll',more,{passive:true});more();
 }
 
 /* ---------- КПК: карта ~65% + выбранное задание ~35%, вкладки снизу ---------- */
@@ -20240,8 +20249,9 @@ function doorRoomLight(p){
   return {near:clamp(roomLightAt(room,x,y,1.5)*1.7,0,1),seen:clamp(roomLightAt(room,x,y,2.6)*2.1,0,1)};
 }
 // Свет из окна на снегу. Светит освещённая глубина комнаты сквозь стекло:
-// подоконник заслоняет снег у самой стены, поэтому пятно начинается в шаге
-// от неё. С верхних этажей свет ложится дальше, шире и слабее.
+// задняя стена и потолок. У самой стены снег видит через стекло потолок,
+// поэтому пятно начинается от стены и ярче всего вблизи. С верхних этажей
+// свет ложится дальше, шире и слабее.
 const windowSpillSprites=new Map();
 function windowSpillSprite(width,floor){
   const key=Math.round(width)+':'+floor;
@@ -20257,12 +20267,28 @@ function windowSpillSprite(width,floor){
     const x=i+.5-R,y=j+.5,k=(y+D)/y;
     // Луч от снега через стекло упирается в стену комнаты на глубине D:
     // освещена её часть от пола до потолка.
-    const v=clamp((Math.min(top,ceil/k)-Math.max(sill,F/k))/(top-sill),0,1);
+    const v=clamp((Math.min(top,ceil/k)-Math.max(sill,F/k))/(top-sill),0,1)
+      +.4*clamp((top-Math.max(sill,ceil/k))/(top-sill),0,1);
     const lo=x+(-half-x)*k,hi=x+(half-x)*k;
     const u=clamp((Math.min(hi,glow)-Math.max(lo,-glow))/(2*glow),0,1);
     // Свет гаснет до нуля внутри спрайта, поэтому края картинки не видны.
     const t=clamp(Math.max(Math.hypot(x,y,mid)/(R+mid),Math.hypot(x,y)/R),0,1),p=v*u*Math.pow(1-t,2);
-    power[j*w+i]=p;peak=Math.max(peak,p);
+    power[j*w+i]=p;
+  }
+  // Свет рассеян стеклом и снегом: края пятна мягкие, без резких лучей.
+  const blur=(r,step,count,len)=>{
+    const line=new Float32Array(len);
+    for(let n=0;n<count;n++){
+      const at=k=>(step===1?n*w:n)+k*step;
+      for(let k=0;k<len;k++)line[k]=power[at(k)];
+      let sum=0;for(let k=-r;k<=r;k++)sum+=line[clamp(k,0,len-1)];
+      for(let k=0;k<len;k++){power[at(k)]=sum/(2*r+1);sum+=line[Math.min(len-1,k+r+1)]-line[Math.max(0,k-r)];}
+    }
+  };
+  for(let pass=0;pass<2;pass++){blur(7,1,h,w);blur(4,w,w,h);}
+  // Размытие дотягивается до краёв картинки: у краёв гасим, чтобы не было квадратов.
+  for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+    const n=j*w+i;power[n]*=clamp(Math.min(i,w-1-i,h-1-j)/10,0,1);peak=Math.max(peak,power[n]);
   }
   for(let n=0;n<w*h;n++){d[n*4]=255;d[n*4+1]=211;d[n*4+2]=148;d[n*4+3]=Math.round(255*power[n]/(peak||1));}
   g.putImageData(im,0,0);windowSpillSprites.set(key,c);return c;
@@ -20270,7 +20296,7 @@ function windowSpillSprite(width,floor){
 function windowSpill(g,s,tint){
   const level=s.level*(s.floor>1?.5/s.floor:1)*(s.fire?.26:1);
   if(level<.02)return;
-  g.save();g.globalAlpha*=(tint?.15:.4)*level;
+  g.save();g.globalAlpha*=(tint?.24:.4)*level;
   g.transform(s.ny,-s.nx,s.nx,s.ny,s.x,s.y);
   const c=windowSpillSprite(s.w,s.floor);
   g.drawImage(c,-c.width/2,0);
