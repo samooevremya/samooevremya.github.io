@@ -3368,6 +3368,11 @@ function npcBarrier(from,dx,dy,limit,target,vision=false){
   // The landforms used for combat rays do not describe the winter ground under the lamp.
   const groundRay=vision!=='light';
   const {x,y}=from,base=groundRay?terrainLevel(x,y)+18:18,range=target?dE(from,target):0;
+  // Фонарь в руке человека на вышке или мосту светит поверх опор под настилом.
+  const holder=from.carrier||from;
+  // С высоты свет идёт поверх ящиков и мебели ниже фонаря: их короткую тень
+  // рисует light-shadows.js.
+  const lift=vision==='light'?raisedHeight(holder):0;
   const slope=groundRay && range>1?(terrainLevel(target.x,target.y)+18-base)/range:0;
   let i=Math.floor(x/T),j=Math.floor(y/T),near=0;
   const sx=dx>0?1:-1,sy=dy>0?1:-1;
@@ -3391,9 +3396,9 @@ function npcBarrier(from,dx,dy,limit,target,vision=false){
       // Rails constrain movement and shots; NPCs can see between the uprights.
       if((vision===true || vision==='witness' && from!==P) &&
          (o.stairEdge || o.k==='stairRail' || o.k==='lookoutRail'))continue;
-      if(o.k==='stairStop' || vision==='light' && from===P && S.flags.stationDeck &&
+      if(o.k==='stairStop' || vision==='light' && holder===P && S.flags.stationDeck &&
          o.k==='waypost' && bridgeHeight(y)+18>waypostTop())continue;
-      if(o.solid && o.k!=='openLeaf' && !(vision==='witness' && (fittingHeight[o.fitting]<18 || o.belowLamp || ['fireRing','roastingPit'].includes(o.k))) && !(vision==='light' && (o.belowLamp || (from===P && (S.flags.onLookout&&o.belowLookout || S.flags.stationDeck&&o.underDeck)) || ((from===FIRE || from===shoreFire) && (o.fitting==='bench' || o.k==='spitPost')) || ['yardUpright','yardSeat','yardFrame','fishingHole','fireRing','roastingPit'].includes(o.k))) && !(vision && o.k==='fence' && !o.opaque && o.material!=='concreteWire' && o.material!=='stockade'))
+      if(o.solid && o.k!=='openLeaf' && !(vision==='witness' && (fittingHeight[o.fitting]<18 || o.belowLamp || ['fireRing','roastingPit'].includes(o.k))) && !(vision==='light' && (o.belowLamp || (holder===P && (S.flags.onLookout&&o.belowLookout || S.flags.stationDeck&&o.underDeck)) || (holder.towerHeight>0 && o.belowGarrison) || (lift>0 && lightFittingHeight(o)>0 && lightFittingHeight(o)<lift+torchHand-8) || ((from===FIRE || from===shoreFire) && (o.fitting==='bench' || o.k==='spitPost')) || ['yardUpright','yardSeat','yardFrame','fishingHole','fireRing','roastingPit'].includes(o.k))) && !(vision && o.k==='fence' && !o.opaque && o.material!=='concreteWire' && o.material!=='stockade'))
         hit=Math.min(hit,rayBox(o,x,y,dx,dy,near,far));
     }
     if(props)for(const p of props){
@@ -5612,32 +5617,38 @@ function render() {
   ctx.globalCompositeOperation = 'multiply';
   if (GRADE.mul) { ctx.fillStyle = GRADE.mul; ctx.fillRect(0, 0, VW, VH); }
   ctx.globalCompositeOperation = 'source-over';
-  const dk = winterFloor(P.x,P.y) ? .20+.44*darkness() : darkness();
+  // Ночь на улице зависит от неба: луна, тучи, снегопад (night-light.js).
+  const indoor = winterFloor(P.x,P.y);
+  nightView.fog = indoor ? 0 : nightFog();
+  const dk = indoor ? .20+.44*darkness() : nightDarkAt(P.x,P.y);
   const toS = (x, y) => [(x - vx) * Z / 2 + sx / 2, (y - vy) * Z / 2 + sy / 2];
   const LW = lightC.width, LH = lightC.height;
   lctx.globalCompositeOperation = 'source-over'; lctx.clearRect(0, 0, LW, LH);
   if (dk > 0.02) {
     const windows=windowSpills(inView);
-    lctx.fillStyle = 'rgba(4,7,12,' + dk + ')'; lctx.fillRect(0, 0, LW, LH);
+    const unit=Z/2,origin=toS(0,0);
+    if (indoor) { lctx.fillStyle = 'rgba(4,7,12,' + dk + ')'; lctx.fillRect(0, 0, LW, LH); }
+    else fillNightLayer(lctx,LW,LH,unit,origin,vx,vy,vw,vh);
     lctx.globalCompositeOperation = 'destination-out';
     const hole = (x, y, r, a) => { const s = toS(x, y), rr = r * Z / 2; if (s[0] < -rr || s[1] < -rr || s[0] > LW + rr || s[1] > LH + rr) return; const g = lctx.createRadialGradient(s[0], s[1], 0, s[0], s[1], rr); g.addColorStop(0, 'rgba(0,0,0,' + a + ')'); g.addColorStop(1, 'rgba(0,0,0,0)'); lctx.fillStyle = g; lctx.beginPath(); lctx.arc(s[0], s[1], rr, 0, 6.28); lctx.fill(); };
     lctx.save();
-    const unit=Z/2,origin=toS(0,0);
     lctx.setTransform(unit,0,0,unit,origin[0],origin[1]);
     clipRoofsFromLight(lctx,vx,vy,vw,vh,inView);
     liftWinterLights(lctx,inView);
     if(P.alive){
-      const [dx,dy]=S.flags.onLookout?lookoutOffset(P.y):S.flags.stationDeck?bridgeOffset(P.y,false,true):winterStairOffset(P);
+      const [dx,dy]=heroLift();
       heroNightGlow(lctx,dx,dy);
-      if(visibleHeroLight()){lctx.save();lctx.translate(dx,dy);winterFlashlight(lctx,P);lctx.restore();}
+      if(visibleHeroLight()){heroTorch(lctx);torchHaze(lctx,true);}
     }
     for(const e of vis)if(e!==P && e.kind==='human' && !e.sit && !e.captive && e.fac!=='bandit' && e.sid!=='sid')
-      shadedLight(lctx,e,false,{x:e.x,y:e.y,r:180,z:34,size:1.5,ang:e.ang,half:.35,carrier:e},b=>castLight(b,e,e.ang,.35,180,.70));
+      residentTorch(lctx,e);
     for(const l of siteLights())if(inView(l.x,l.y,l.r))castLight(lctx,l,l.angle,l.half,l.r,.91);
       drawRoomLights(lctx,inView,false);
-      for(const pane of windows)windowSpill(lctx,pane,false);
-      for(const f of WORLD_FIRES)if(fireLit(f) && inView(f.x,f.y,200))
-        winterFireBounce(lctx,f,false,dk);
+      for(const pane of windows){lctx.globalAlpha=fogFade(pane.x,pane.y);windowSpill(lctx,pane,false);}
+      for(const f of WORLD_FIRES)if(fireLit(f) && inView(f.x,f.y,200)){
+        lctx.globalAlpha=fogFade(f.x,f.y);winterFireBounce(lctx,f,false,dk);
+      }
+      lctx.globalAlpha=1;
     lctx.restore();
 
     if(humanMotionOn && layingFire?.struck && !layingFire.done){
@@ -5659,10 +5670,14 @@ function render() {
         ctx.fillStyle='#3c3932';ctx.fillRect(l.x-4,l.y-2,8,5);
         ctx.fillStyle='#e8c588';ctx.fillRect(l.x-2.5,l.y+1,5,1.6);
       }
-      for(const f of WORLD_FIRES)if(fireLit(f) && inView(f.x,f.y,205))
-        winterFireBounce(ctx,f,true,dk);
+      for(const f of WORLD_FIRES)if(fireLit(f) && inView(f.x,f.y,205)){
+        ctx.globalAlpha=fogFade(f.x,f.y);winterFireBounce(ctx,f,true,dk);
+      }
+      ctx.globalAlpha=1;
       drawRoomLights(ctx,inView,true);
-      for(const pane of windows)windowSpill(ctx,pane,true);
+      for(const pane of windows){ctx.globalAlpha=fogFade(pane.x,pane.y);windowSpill(ctx,pane,true);}
+      ctx.globalAlpha=1;
+      torchHaze(ctx,false);
       ctx.restore();
   }
   for (const f of flashes) if (f.big) { const s = toS(f.x, f.y); const g = ctx.createRadialGradient(s[0] * 2, s[1] * 2, 0, s[0] * 2, s[1] * 2, 140 * Z); g.addColorStop(0, f.blue ? 'rgba(180,220,255,0.6)' : 'rgba(255,200,120,0.55)'); g.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = g; ctx.fillRect(0, 0, VW, VH); }
@@ -8337,6 +8352,7 @@ function clipRoofsFromLight(g,x,y,w,h,inView){
     const roofY=v;
     g.beginPath();g.rect(x-4,y-4,w+8,h+8);g.rect(u,roofY,(width+6)*(1+lift),(height+6)*(1+lift));g.clip('evenodd');
   }
+  clipGarrisonRoof(g,x,y,w,h,inView);
 }
 function drawRaisedHouse(h, i) {
   if(h.residenceWalls){drawResidenceShell(h,i);return;}
@@ -8799,7 +8815,7 @@ const beamCache=new WeakMap();
 function lightFootprint(source,angle,half,radius) {
   let slots=beamCache.get(source);
   if(!slots){slots=new Map();beamCache.set(source,slots);}
-  const deck=source===P && (S.flags.onLookout?'tower':S.flags.stationDeck?'bridge':'');
+  const deck=(source===P && (S.flags.onLookout?'tower':S.flags.stationDeck?'bridge':''))||(source.towerHeight>0?'garrison':'');
   const cached=slots.get(radius);
   if(cached && cached.x===source.x && cached.y===source.y && cached.angle===angle && cached.half===half && cached.rev===navRevision && cached.deck===deck)return cached.path;
   const path=new Path2D(),full=half>=Math.PI,steps=full?44:22;
@@ -11639,17 +11655,31 @@ function drawSnowfall(kind,lit=null,strength=1){
   ctx.restore();
 }
 // At night the beam of the hero's torch catches the falling flakes: drawn over the
-// night layer, brightest near the lamp and along the middle of the cone.
+// night layer, brightest near the lamp and along the middle of the cone. The cone
+// starts at the lamp itself (on a tower, up on the deck) and stops at walls.
 function snowInBeam(dk){
   const now=snowfallNow();
   if(!now || !P.alive || winterShelter(P) || !visibleHeroLight())return;
-  const radius=330,half=.42,night=clamp(dk/.6,0,1);
+  const radius=torchReach(330),half=.42,night=clamp(dk/.6,0,1);
+  const [lx,ly]=heroLift(),reach=raisedFooting(P)?null:beamReach(P,P.ang,half,radius);
   drawSnowfall(now.kind,(x,y)=>{
-    const dx=cam.x+(x-VW/2)/Z-P.x,dy=cam.y+(y-VH/2)/Z-P.y,d=Math.hypot(dx,dy);
+    const dx=cam.x+(x-VW/2)/Z-P.x-lx,dy=cam.y+(y-VH/2)/Z-P.y-ly,d=Math.hypot(dx,dy);
     if(d<10 || d>radius)return 0;
-    const off=Math.abs(angD(P.ang,Math.atan2(dy,dx)));
-    return off>half?0:(1-off/half)**.7*(1-d/radius)*night;
+    const turn=angD(P.ang,Math.atan2(dy,dx)),off=Math.abs(turn);
+    if(off>half || reach && d>reach[Math.round((turn/half+1)*8)])return 0;
+    return (1-off/half)**.7*(1-d/radius)*night;
   },now.strength);
+}
+// Дальность луча до стен по 17 направлениям внутри конуса.
+let beamReachCache=null;
+function beamReach(e,angle,half,radius){
+  const key=[e.x,e.y,angle,radius,navRevision].join();
+  if(beamReachCache?.key!==key){
+    const reach=[];
+    for(let i=0;i<=16;i++){const a=angle+half*(i/8-1);reach.push(npcBarrier(e,Math.cos(a),Math.sin(a),radius,null,'light'));}
+    beamReachCache={key,reach};
+  }
+  return beamReachCache.reach;
 }
 
 // Field recordings run independently of the door animation. Closing a leaf only
@@ -12905,7 +12935,8 @@ function paintScenerySunShadow(g,p){
 // календаря, что и снегопады (зерно S.flags.snowSeed), поэтому в сохранении
 // ничего нового нет. Перед снегопадом и во время него небо затянуто, в метель
 // солнца нет. Облачность меняет только вид: тени от солнца, блёстки на снегу,
-// тени облаков на земле и общий свет дня. Ночью вид прежний.
+// тени облаков на земле и общий свет дня. Ночью облака закрывают луну
+// (night-light.js).
 const skyTypes={
   clear:{label:'Солнечно',cover:0},
   partly:{label:'Малооблачно',cover:.45},
@@ -12973,24 +13004,26 @@ function cloudSun(x,y){
 // Рассеянный свет пасмурного дня оставляет от предметов еле заметную тень.
 function shadowFloor(cover=skyNow()){return cover>.97?.07:.15;}
 // Маска солнца на крупной сетке, выровненной по миру: её растягивают на кадр.
-const skyCell=32,skyMask={sun:winterCanvas(1,1),shade:winterCanvas(1,1),warm:winterCanvas(1,1),key:''};
+const skyCell=32,skyMask={sun:winterCanvas(1,1),shade:winterCanvas(1,1),warm:winterCanvas(1,1),night:winterCanvas(1,1),key:''};
 function skyMaskFor(vx,vy,vw,vh){
   const gx=Math.floor(vx/skyCell)-1,gy=Math.floor(vy/skyCell)-1;
   const cols=Math.ceil(vw/skyCell)+3,rows=Math.ceil(vh/skyCell)+3;
   const key=[gx,gy,cols,rows,environmentTime,S.min,skyNow()].join();
   if(skyMask.key!==key){
     skyMask.key=key;
-    for(const c of [skyMask.sun,skyMask.shade,skyMask.warm])if(c.width!==cols || c.height!==rows){c.width=cols;c.height=rows;}
-    const sg=skyMask.sun.getContext('2d'),hg=skyMask.shade.getContext('2d'),wg=skyMask.warm.getContext('2d');
-    const sun=sg.createImageData(cols,rows),shade=hg.createImageData(cols,rows),warm=wg.createImageData(cols,rows);
+    for(const c of [skyMask.sun,skyMask.shade,skyMask.warm,skyMask.night])if(c.width!==cols || c.height!==rows){c.width=cols;c.height=rows;}
+    const sg=skyMask.sun.getContext('2d'),hg=skyMask.shade.getContext('2d'),wg=skyMask.warm.getContext('2d'),ng=skyMask.night.getContext('2d');
+    const sun=sg.createImageData(cols,rows),shade=hg.createImageData(cols,rows),warm=wg.createImageData(cols,rows),night=ng.createImageData(cols,rows);
     const floor=shadowFloor();
     for(let j=0;j<rows;j++)for(let i=0;i<cols;i++){
       const s=cloudSun((gx+i+.5)*skyCell,(gy+j+.5)*skyCell),p=(j*cols+i)*4;
       sun.data[p+3]=Math.round(255*(floor+(1-floor)*s));
       warm.data[p]=255;warm.data[p+1]=234;warm.data[p+2]=204;warm.data[p+3]=Math.round(255*s);
       shade.data[p]=58;shade.data[p+1]=70;shade.data[p+2]=86;shade.data[p+3]=Math.round(255*(1-s));
+      // Ночью туча закрывает луну: тот же тон, что у ночного слоя.
+      night.data[p]=nightTone[0];night.data[p+1]=nightTone[1];night.data[p+2]=nightTone[2];night.data[p+3]=Math.round(255*(1-s));
     }
-    sg.putImageData(sun,0,0);hg.putImageData(shade,0,0);wg.putImageData(warm,0,0);
+    sg.putImageData(sun,0,0);hg.putImageData(shade,0,0);wg.putImageData(warm,0,0);ng.putImageData(night,0,0);
   }
   // Ячейка покрывает квадрат вокруг своей точки: картинку сдвигаем на полклетки.
   return {x:(gx+.5)*skyCell-skyCell/2,y:(gy+.5)*skyCell-skyCell/2,w:cols*skyCell,h:rows*skyCell};
@@ -12998,6 +13031,7 @@ function skyMaskFor(vx,vy,vw,vh){
 // Тени деревьев, домов и предметов и солнечная доля светотени снега запечены
 // отдельным слоем (atlasTerrainChunk).
 // На солнце слой виден целиком, в тени облака гаснет, в пасмурный день его нет.
+// В сумерки слой гаснет вместе с солнцем: ночью тени дают только фонари и огонь.
 const castShadeC=winterCanvas(1,1);
 const figureShadeC=winterCanvas(1,1),shadeMaskC=winterCanvas(1,1);
 // Жёсткая маска тени предметов: слабая тень кроны тоже целиком гасит тень человека.
@@ -13013,8 +13047,8 @@ function occlusionMask(c){
   return c.occlusionMask;
 }
 function drawCastShadows(g,vx,vy,vw,vh){
-  if(!SHADOWS)return;
   const cover=skyNow(),day=clamp(1-darkness()/.5,0,1);
+  if(!SHADOWS || !day)return;
   const clear=cover<.03;
   // Все тени от солнца собираются в одном слое в половинном разрешении: там, где
   // тени пересекаются, снег не темнеет дважды, а облака гасят их разом.
@@ -13057,7 +13091,7 @@ function drawCastShadows(g,vx,vy,vw,vh){
     target.save();target.globalCompositeOperation='destination-in';
     target.drawImage(skyMask.sun,m.x,m.y,m.w,m.h);target.restore();
   }
-  g.drawImage(castShadeC,ox,oy,w*2,h*2);
+  g.save();g.globalAlpha=day;g.drawImage(castShadeC,ox,oy,w*2,h*2);g.restore();
   // Under a clear sky and in patches of sun between the clouds the shadows are deep and crisp.
   const open=(clear?1:clamp((.88-cover)/.4,0,1))*day;
   if(open>0){g.save();g.globalAlpha=.45*open;g.drawImage(castShadeC,ox,oy,w*2,h*2);g.restore();}
@@ -19288,10 +19322,12 @@ function snowSunlight(){
   if(stage && stage!=='calm')return 0;
   return clamp(1-darkness()/.5,0,1)*(1-snowfallStrength(S.min));
 }
+// Днём снег блестит на солнце, ночью — холодно под луной (night-light.js).
 function drawSnowGlints(g,vx,vy,vw,vh){
-  const sun=snowSunlight();if(!sun || skyNow()>.97)return;
+  const sun=snowSunlight(),moon=1.2*snowMoonlight(),light=Math.max(sun,moon);
+  if(!light || skyNow()>.97)return;
   const time=performance.now()/1000,view=(cam.x*.031+cam.y*.047);
-  g.save();g.globalCompositeOperation='lighter';g.fillStyle='#fff3d6';
+  g.save();g.globalCompositeOperation='lighter';g.fillStyle=sun>=moon?'#fff3d6':'#dde8ff';
   for(let j=Math.floor(vy/glintCell);j<=Math.floor((vy+vh)/glintCell);j++)
     for(let i=Math.floor(vx/glintCell);i<=Math.floor((vx+vw)/glintCell);i++){
       const seed=hash2(i*7+3,j*13+5);if(seed>.4)continue;
@@ -19299,7 +19335,7 @@ function drawSnowGlints(g,vx,vy,vw,vh){
       const flash=Math.sin(seed*91+view*(1+seed)+time*(.35+seed));
       if(flash<.8)continue;
       if(glintDepth(x,y)<.62)continue;
-      const a=sun*(flash-.8)/.2*cloudSun(x,y),r=.9+seed*1.5;
+      const a=Math.min(1,light*(flash-.8)/.2*cloudSun(x,y)),r=.9+seed*1.5;
       if(a<.01)continue;
       g.globalAlpha=.75*a;g.beginPath();g.arc(x,y,r*.6,0,6.28);g.fill();
       g.globalAlpha=.32*a;g.fillRect(x-r*1.7,y-.25,r*3.4,.5);g.fillRect(x-.25,y-r*1.7,.5,r*3.4);
@@ -20719,6 +20755,7 @@ function lightShadowReach(light,dist,height){
 }
 function lightFittingHeight(o){
   if(o.k==='crate')return 14;
+  if(o.k==='waypost')return waypostTop();
   if(o.k!=='roomFitting' || o.stairEdge || o.inStairBarricade)return 0;
   return o.fitting==='bedroll'?6:fittingHeight[o.fitting]||28;
 }
@@ -21117,6 +21154,265 @@ function shadedLamp(g,owner,tint,light,rx,ry,strength,color,clip,alpha=1){
     b.save();if(clip){b.beginPath();clip(b);b.clip();}
     softLamp(b,light.x,light.y,rx,ry,strength,color);b.restore();
   },alpha);
+}
+
+// Ночь: луна, облака, снегопад и фонари в руках.
+//
+// Луна. Фаза меняется каждую ночь, полный круг — восемь ночей. Ночь считается от
+// полудня до полудня, поэтому посреди ночи фаза не меняется. Начало круга берётся
+// из зерна погоды (S.flags.snowSeed): в сохранении ничего нового нет.
+const moonCycle=8;
+function moonPhase(t=S.min){
+  const night=Math.floor((t-720)/1440),start=Math.floor(hash2(S.flags.snowSeed||1,389)*moonCycle);
+  return ((night+start)%moonCycle+moonCycle)%moonCycle/moonCycle;
+}
+// Освещённая доля диска: 0 в новолуние, 1 в полнолуние.
+function moonIllumination(t=S.min){return (1-Math.cos(2*Math.PI*moonPhase(t)))/2;}
+
+// Плотность ночного слоя в глухую ночь. Под тучами .88. Ясное небо без луны
+// светлее на .05 (звёзды над снегом), полная луна — ещё на .16: видны силуэты
+// деревьев, домов и тропа. Снегопад в полную силу темнее туч на .03.
+// Тени от луны нет: ночью тени дают только фонари, окна и огонь.
+const nightCloudDark=.88,nightStarLift=.05,nightMoonLift=.16,nightSnowDark=.03;
+const nightTone=[4,7,12],moonTone=[10,18,38];
+// Насколько снег в воздухе гасит свет: метель и сильный снегопад — 1.
+const snowFogWeight={snowLight:.35,snow:.65,snowHeavy:1};
+function nightFog(){
+  const s=S.flags.blizzard;
+  if(s?.stage && s.stage!=='calm')return stormStrength(s);
+  const now=snowfallNow();
+  return now?(snowFogWeight[now.kind]??.65)*now.strength:0;
+}
+function nightLevels(){
+  const night=darkness()/.8,moon=moonIllumination();
+  return {moon,cloud:night*(nightCloudDark+nightSnowDark*nightFog()),
+    open:night*(nightCloudDark-nightStarLift-nightMoonLift*moon)};
+}
+// Плотность темноты в точке: под тучей — как в облачную ночь, в просвете — лунная.
+function nightDarkAt(x,y){
+  const l=nightLevels();
+  return lerp(l.cloud,l.open,cloudSun(x,y));
+}
+function rgbaOf(rgb,a){return 'rgba('+rgb.map(Math.round).join(',')+','+a+')';}
+// Заливка ночного слоя (полразрешения экрана). В малооблачную ночь слой заливается
+// плотностью открытого неба, а под тучами темнеет по той же маске облаков, что днём
+// даёт тени облаков: по снегу медленно плывут пятна лунного света.
+function fillNightLayer(g,w,h,unit,origin,vx,vy,vw,vh){
+  const l=nightLevels(),cover=skyNow();
+  if(cover>.88 || l.open>=l.cloud){g.fillStyle=rgbaOf(nightTone,l.cloud);g.fillRect(0,0,w,h);return;}
+  // Лунный свет холодный: в просветах тёмный слой отдаёт синевой.
+  const tone=nightTone.map((v,i)=>lerp(v,moonTone[i],l.moon));
+  g.fillStyle=rgbaOf(tone,l.open);g.fillRect(0,0,w,h);
+  if(cover<.03)return;
+  const m=skyMaskFor(vx,vy,vw,vh);
+  g.save();g.setTransform(unit,0,0,unit,origin[0],origin[1]);
+  g.globalAlpha=(l.cloud-l.open)/(1-l.open);
+  g.drawImage(skyMask.night,m.x,m.y,m.w,m.h);g.restore();
+}
+// Блёстки снега под луной. Они рисуются под ночным слоем и гаснут вместе со снегом.
+function snowMoonlight(){
+  const stage=S.flags.blizzard?.stage;
+  if(stage && stage!=='calm')return 0;
+  return clamp((darkness()-.5)/.3,0,1)*moonIllumination()*(1-snowfallStrength(S.min));
+}
+// В снегопад дальние огни тусклее: свет гаснет в падающем снеге.
+function fogFade(x,y){
+  if(!nightView.fog)return 1;
+  const reach=900-650*nightView.fog,d=Math.max(0,Math.hypot(x-P.x,y-P.y)-60);
+  return Math.exp(-d/reach);
+}
+// Снег в воздухе для текущего кадра (render заполняет перед ночным слоем).
+const nightView={fog:0};
+
+// Фонарь в руке — на высоте груди, 34 пикселя мира над полом или настилом.
+const torchHand=34;
+// В сильный снегопад луч на треть короче. Шаг 10 пикселей, чтобы маски света не
+// пересобирались на каждом кадре нарастающего снегопада.
+function torchReach(radius){return Math.max(60,Math.round(radius*(1-.35*nightView.fog)/10)*10);}
+
+// Поверхности построек, на которых стоят люди: прямоугольник в плане, высота
+// меняется по оси axis от za у начала до zb у конца. anchor — точка, от которой
+// постройка рисуется с перспективой (paintLookout, drawWinterBridge); без неё
+// плоскость ровная и сдвигается точно, как paintGarrisonTower.
+function liftPlane(x0,y0,x1,y1,za,zb=za,axis='y',anchor=null){return {x0,y0,x1,y1,za,zb,axis,anchor};}
+let lookoutPlaneList,bridgePlaneList,garrisonPlaneList;
+function lookoutPlanes(){
+  const t=lookout,d=t.width/2,edge=t.y+t.half,at=[t.x,t.y];
+  return lookoutPlaneList ||= [liftPlane(t.x-t.half,t.y-t.half,t.x+t.half,edge,t.rise,t.rise,'y',at),
+    liftPlane(t.x-d,edge,t.x+d,edge+t.run,t.rise,0,'y',at)];
+}
+function bridgePlanes(){
+  const b=footbridge,w=b.width/2+3,at=[b.x,(b.north+b.south)/2];
+  return bridgePlaneList ||= [liftPlane(b.x-w,b.north,b.x+w,b.north+bridgeFlight,0,bridgeRise,'y',at),
+    liftPlane(b.x-w,b.north+bridgeFlight,b.x+w,b.south-bridgeFlight,bridgeRise,bridgeRise,'y',at),
+    liftPlane(b.x-w,b.south-bridgeFlight,b.x+w,b.south,bridgeRise,0,'y',at)];
+}
+function garrisonPlanes(){
+  if(garrisonPlaneList)return garrisonPlaneList;
+  const {x,y,rise}=garrisonTower,left=towerFlight[3][0]-12;
+  const list=[liftPlane(x-32,y-31,x+32,y+17,rise),liftPlane(x+left,y+17,x+32,y+41,rise)];
+  for(let i=1;i<=3;i++){
+    const [a,b,c]=towerFlight[i-1],[u,v,z]=towerFlight[i];
+    if(i<3)list.push(liftPlane(x+u-12,y+v-12,x+u+12,y+v+12,z));
+    // Марш поднимается от подножия или поворота к следующей площадке (как в paintGarrisonTower).
+    const len=Math.hypot(u-a,v-b),dx=(u-a)/len,dy=(v-b)/len,start=i===1?0:12,end=len-12;
+    const p=[a+dx*start,b+dy*start],q=[a+dx*end,b+dy*end],axis=dx?'x':'y',up=(dx||dy)>0;
+    const wx=axis==='y'?12:0,wy=axis==='x'?12:0;
+    list.push(liftPlane(x+Math.min(p[0],q[0])-wx,y+Math.min(p[1],q[1])-wy,x+Math.max(p[0],q[0])+wx,y+Math.max(p[1],q[1])+wy,
+      up?c:z,up?z:c,axis,[x+(a+u)/2,y+(b+v)/2]));
+  }
+  return garrisonPlaneList=list;
+}
+function planeHeight(s,x,y){
+  const k=s.axis==='x'?(x-s.x0)/(s.x1-s.x0):(y-s.y0)/(s.y1-s.y0);
+  return lerp(s.za,s.zb,clamp(k,0,1));
+}
+// Часть поверхности не выше zmax (null, если вся выше).
+function planeBelow(s,zmax){
+  if(s.za<=zmax && s.zb<=zmax)return s;
+  if(s.za>zmax && s.zb>zmax)return null;
+  const k=(zmax-s.za)/(s.zb-s.za),out={...s},rising=s.za<s.zb;
+  if(s.axis==='x'){const x=lerp(s.x0,s.x1,k);if(rising){out.x1=x;out.zb=zmax;}else{out.x0=x;out.za=zmax;}}
+  else{const y=lerp(s.y0,s.y1,k);if(rising){out.y1=y;out.zb=zmax;}else{out.y0=y;out.za=zmax;}}
+  return out;
+}
+// Перенос точки плоскости на её высоту в кадре: [a,b,c,d,e,f] для transform.
+function planeMatrix(s){
+  if(!s.anchor){
+    const k=perspective?s.za*winterLens:0;
+    return [1+k,0,0,1+k,-k*cam.x,-k*cam.y-s.za*winterTilt];
+  }
+  const [ux,uy]=raisedOffset(s.anchor[0],s.anchor[1],1);
+  const sx=s.axis==='x'?(s.zb-s.za)/(s.x1-s.x0):0,sy=s.axis==='y'?(s.zb-s.za)/(s.y1-s.y0):0;
+  const z0=s.za-sx*s.x0-sy*s.y0;
+  return [1+ux*sx,uy*sx,ux*sy,1+uy*sy,ux*z0,uy*z0];
+}
+function planeCorners(s,m=planeMatrix(s)){
+  return [[s.x0,s.y0],[s.x1,s.y0],[s.x1,s.y1],[s.x0,s.y1]].map(([x,y])=>[m[0]*x+m[2]*y+m[4],m[1]*x+m[3]*y+m[5]]);
+}
+// На чём стоит человек: высота под ногами, поверхности постройки и сдвиг фигуры в кадре.
+// Высота опоры под ногами человека на вышке, мосту или настиле гарнизона.
+function raisedHeight(e){
+  if(e===P && S.flags.onLookout)return lookoutHeight(P.y);
+  if(e===P && S.flags.stationDeck)return bridgeLevel(P.y,true);
+  return e.towerHeight>0?e.towerHeight:0;
+}
+function raisedFooting(e){
+  if(e===P && S.flags.onLookout)return {z:lookoutHeight(P.y),planes:lookoutPlanes()};
+  if(e===P && S.flags.stationDeck)return {z:bridgeLevel(P.y,true),planes:bridgePlanes()};
+  if(e.towerHeight>0)return {z:e.towerHeight,planes:garrisonPlanes()};
+  return null;
+}
+function heroLift(){
+  if(S.flags.onLookout)return lookoutOffset(P.y);
+  if(S.flags.stationDeck)return bridgeOffset(P.y,false,true);
+  if(P.towerHeight>0)return raisedOffset(P.x,P.y,P.towerHeight);
+  return winterStairOffset(P);
+}
+// Профиль луча для земли под поднятым фонарём: до каждой точки дальше на высоту
+// фонаря, и пятно на земле слабее. lift — высота фонаря в долях дальности.
+const liftedProfiles=new Map();
+function liftedBeamProfile(half,lift){
+  lift=Math.round(lift*20)/20;
+  if(!lift)return winterBeamProfile(half);
+  const key=half+','+lift;
+  if(liftedProfiles.has(key))return liftedProfiles.get(key);
+  const c=winterCanvas(320,320),g=c.getContext('2d'),im=g.createImageData(320,320);
+  for(let y=0;y<320;y++)for(let x=160;x<320;x++){
+    const u=(x-160)/159,v=(y-160)/159,r=Math.hypot(u,v,lift);
+    const edge=clamp((1-Math.abs(Math.atan2(v,u))/half)/.56,0,1);
+    im.data[(y*320+x)*4+3]=255*edge*edge*(3-2*edge)*Math.max(0,1-r*r)*(1-.52*Math.min(1,r));
+  }
+  g.putImageData(im,0,0);liftedProfiles.set(key,c);return c;
+}
+// Тень поверхности на земле от фонаря на высоте top: каждый угол уходит от фонаря
+// тем дальше, чем ближе его высота к фонарю.
+function planeGroundShadow(b,s,lx,ly,top){
+  const part=planeBelow(s,top-2);if(!part)return;
+  const corner=([x,y])=>{const k=top/(top-planeHeight(part,x,y));return [lx+(x-lx)*k,ly+(y-ly)*k];};
+  const c=[[part.x0,part.y0],[part.x1,part.y0],[part.x1,part.y1],[part.x0,part.y1]].map(corner);
+  b.beginPath();b.moveTo(...c[0]);for(const q of c.slice(1))b.lineTo(...q);b.closePath();b.fill();
+}
+// Фонарь человека. На земле — свет с тенями от людей, зверей, деревьев, качелей,
+// ящиков и мебели (light-shadows.js). На вышке, мосту или марше свет ложится на
+// настил до его края, а на землю — дальше: настил закрывает землю под собой, у опор
+// и за перилами. Пятно на земле слабее: до него дальше.
+function torchLight(g,e,radius,half,strength){
+  const foot=raisedFooting(e);
+  if(!foot){
+    shadedLight(g,e,false,{x:e.x,y:e.y,r:radius,z:torchHand,size:1.5,ang:e.ang,half,carrier:e},
+      b=>castLight(b,e,e.ang,half,radius,strength));
+    return;
+  }
+  const top=foot.z+torchHand;
+  g.save();
+  // Постройка в кадре заслоняет землю за собой: свет земли под её силуэтом не рисуется.
+  for(const s of foot.planes){
+    const c=planeCorners(s);
+    g.beginPath();g.rect(e.x-radius-2,e.y-radius-2,2*radius+4,2*radius+4);
+    g.moveTo(...c[0]);for(const q of c.slice(1))g.lineTo(...q);g.closePath();g.clip('evenodd');
+  }
+  shadedLight(g,e,false,{x:e.x,y:e.y,r:radius,z:top,size:1.5,ang:e.ang,half,carrier:e,v:'z'+Math.round(top)},b=>{
+    const path=lightFootprint(e,e.ang,half,radius);
+    b.save();b.clip(path);b.translate(e.x,e.y);b.rotate(e.ang);b.globalAlpha*=strength;
+    b.drawImage(liftedBeamProfile(half,top/radius),-radius,-radius,2*radius,2*radius);b.restore();
+    // Фонарь не точка, а край настила в снегу: край тени слегка размыт.
+    b.save();b.globalCompositeOperation='destination-out';b.fillStyle='#000';b.filter='blur(3px)';
+    for(const s of foot.planes)planeGroundShadow(b,s,e.x,e.y,top);
+    b.restore();
+  });
+  g.restore();
+  // Настил и марши ниже фонаря.
+  for(const s of foot.planes){
+    const part=planeBelow(s,top-4);if(!part)continue;
+    const mid=(part.za+part.zb)/2;
+    g.save();g.transform(...planeMatrix(part));
+    g.beginPath();g.rect(part.x0,part.y0,part.x1-part.x0,part.y1-part.y0);g.clip();
+    g.translate(e.x,e.y);g.rotate(e.ang);g.globalAlpha*=strength;
+    g.drawImage(liftedBeamProfile(half,(top-mid)/radius),-radius,-radius,2*radius,2*radius);
+    g.restore();
+  }
+}
+// Фонарь героя. На лестнице дома свет сдвинут на высоту ступени, как и сам герой.
+function heroTorch(g){
+  const radius=torchReach(330);
+  if(raisedFooting(P)){torchLight(g,P,radius,.42,.95);return;}
+  const [dx,dy]=winterStairOffset(P);
+  g.save();g.translate(dx,dy);torchLight(g,P,radius,.42,.95);g.restore();
+}
+function residentTorch(g,e){
+  g.save();g.globalAlpha*=fogFade(e.x,e.y);
+  torchLight(g,e,torchReach(180),.35,.70);g.restore();
+}
+// Снегопад ночью рассеивает свет фонаря: вокруг стекла светлая дымка, в луче —
+// молочная пелена той же формы, что луч. hole — проход по ночному слою (снимает
+// темноту), иначе пелена кладётся поверх ночного слоя.
+const hazeProfiles=new Map();
+function hazeProfile(half){
+  if(!hazeProfiles.has(half)){
+    const c=winterCanvas(320,320),g=c.getContext('2d');
+    g.drawImage(winterBeamProfile(half),0,0);
+    g.globalCompositeOperation='source-in';g.fillStyle='rgb(214,224,232)';g.fillRect(0,0,320,320);
+    hazeProfiles.set(half,c);
+  }
+  return hazeProfiles.get(half);
+}
+function torchHaze(g,hole){
+  const fog=nightView.fog*clamp(darkness()/.6,0,1);
+  if(fog<.02 || !P.alive || !visibleHeroLight() || winterFloor(P.x,P.y))return;
+  const [dx,dy]=heroLift(),radius=torchReach(330);
+  g.save();g.translate(dx,dy);
+  if(hole){
+    const glow=g.createRadialGradient(P.x,P.y,0,P.x,P.y,55);
+    glow.addColorStop(0,'rgba(0,0,0,'+.22*fog+')');glow.addColorStop(1,'rgba(0,0,0,0)');
+    g.fillStyle=glow;g.fillRect(P.x-55,P.y-55,110,110);
+  }else{
+    // С земли пелена кончается у стен; с вышки луч идёт по воздуху над ними.
+    if(!raisedFooting(P))g.clip(lightFootprint(P,P.ang,.42,radius));
+    g.translate(P.x,P.y);g.rotate(P.ang);g.globalAlpha*=.14*fog;
+    g.drawImage(hazeProfile(.42),-radius,-radius,2*radius,2*radius);
+  }
+  g.restore();
 }
 
 // Свет внутри помещений: печи, очаги и лампы. По нему светятся окна, проём
@@ -23573,15 +23869,18 @@ function paintStationBridge(g){
 
 // At either landing z=0. The deck, its occlusion mask, the rail feet
 // and the actor all follow the same two flights and level middle span.
-function bridgeOffset(y,mapView=false,walking=false){
-  const b=footbridge;
+function bridgeLevel(y,walking=false){
   let z=bridgeHeight(y);
   if(walking && z>0 && z<bridgeRise){
     const tread=z*bridgeSteps/bridgeRise,n=Math.floor(tread);
     // Transfer weight between successive tread levels instead of gliding up a ramp.
     z=(n+groundEase(tread-n))*bridgeRise/bridgeSteps;
   }
-  return raisedOffset(b.x,(b.north+b.south)/2,z,mapView);
+  return z;
+}
+function bridgeOffset(y,mapView=false,walking=false){
+  const b=footbridge;
+  return raisedOffset(b.x,(b.north+b.south)/2,bridgeLevel(y,walking),mapView);
 }
 function bridgeSections(){
   const b=footbridge;return [b.north-8,b.north,b.north+bridgeFlight,b.south-bridgeFlight,b.south,b.south+8];
@@ -24320,6 +24619,16 @@ function paintGarrisonRoof(g,mapView){
   g.restore();
 }
 
+// Свет фонарей, окон и огня ложится под крышу будки, а сверху её не освещает.
+// Когда герой стоит под крышей, она полупрозрачна, и свет под ней виден.
+function clipGarrisonRoof(g,vx,vy,vw,vh,inView){
+  const {x,y,rise}=garrisonTower;
+  if(garrisonRoofFade<.7 || !inView(x,y-rise*winterTilt,120))return;
+  const at=(a,b,z)=>{const [dx,dy]=raisedOffset(x+a,y+b,rise+z);return [x+a+dx,y+b+dy];};
+  const edge=[at(-34,-34,42),at(34,-34,42),at(34,-10,50),at(34,14,42),at(-34,14,42),at(-34,-10,50)];
+  g.beginPath();g.rect(vx-4,vy-4,vw+8,vh+8);
+  g.moveTo(...edge[0]);for(const p of edge.slice(1))g.lineTo(...p);g.closePath();g.clip('evenodd');
+}
 function stairSample(x,y){
   const lx=x-garrisonTower.x,ly=y-garrisonTower.y;
   if(Math.abs(lx)>85 || Math.abs(ly)>86)return null;
@@ -24762,14 +25071,16 @@ function walkLookout(e,oldY){
   e.x=clamp(e.x,t.x-half,t.x+half);
   e.y=Math.max(e.y,t.y-t.half+e.r+3);
 }
-function lookoutOffset(y,mapView=false){
+function lookoutHeight(y){
   const t=lookout;
   const progress=clamp((t.y+t.half+t.run-y)/t.run,0,1)*t.steps;
   const board=Math.floor(progress);
   // Rise onto each tread at its nose, then keep the sole on its flat top.
   const lift=clamp((progress-board)/.35,0,1);
-  const height=(board+lift*lift*(3-2*lift))*t.rise/t.steps;
-  return raisedOffset(t.x,t.y,height,mapView);
+  return (board+lift*lift*(3-2*lift))*t.rise/t.steps;
+}
+function lookoutOffset(y,mapView=false){
+  return raisedOffset(lookout.x,lookout.y,lookoutHeight(y),mapView);
 }
 
 // Crop real weathered boards from the same timber artwork as the village.
@@ -31769,116 +32080,6 @@ function winterPortrait(e){
   return c;
 }
 
-// Keep the player's beam on its own light mask. A tree can interrupt that
-// beam without darkening a nearby hearth or casting into the unlit half-plane.
-let winterBeamMask, movingBeamMask, lastWinterBeam;
-function paintHumanBeamShadow(g,e,dist,angle){
-  const pose=GAIT.get(e)||motionIdle;
-  const stride=Math.cos(pose.cycle||0)*(pose.drive||0);
-  const low=(e.sit || e.wounded) ? .56 : e.crouch ? .72 : 1;
-  const size=e.shoreChild ? .73 : 1,bodyHeight=low*size*(1-.33*snowAtBoots(e));
-  const reach=Math.min(135,37+1350/Math.max(18,dist))*bodyHeight;
-  // Project the articulated silhouette along the incident ray. Across-ray width
-  // varies with body heading; the feet remain anchored while the gait changes.
-  const facing=e.ang-angle,side=Math.cos(facing),front=Math.sin(facing);
-  const cross=sign=>sign*side*4.8+sign*stride*front*4.5;
-  const contour=new Path2D();
-  function oval(x,y,rx,ry){
-    contour.moveTo(x+rx,y);contour.ellipse(x,y,rx,ry,0,0,Math.PI*2,true);
-  }
-  function limb(ax,ay,bx,by,ra,rb){
-    const len=Math.hypot(bx-ax,by-ay)||1,nx=(ay-by)/len,ny=(bx-ax)/len;
-    contour.moveTo(ax+nx*ra,ay+ny*ra);contour.lineTo(bx+nx*rb,by+ny*rb);
-    contour.lineTo(bx-nx*rb,by-ny*rb);contour.lineTo(ax-nx*ra,ay-ny*ra);contour.closePath();
-    oval(ax,ay,ra,ra);oval(bx,by,rb,rb);
-  }
-  const width=(5+3.1*Math.abs(side))*size;
-  const armed=WP[e.wpn] && !WP[e.wpn].melee;
-  for(const sign of [-1,1]){
-    const foot=cross(sign)*size,knee=sign*(width*.55+stride*1.5);
-    limb(sign*stride*3,foot,reach*.24,knee,2.2*size,3*size);
-    limb(reach*.24,knee,reach*.47,sign*width*.45,3*size,3.5*size);
-    const elbow=sign*(width+2.1*size);
-    limb(reach*.73,sign*width*.70,reach*.58,elbow,3.5*size,2.6*size);
-    limb(reach*.58,elbow,reach*(armed?.66:.46),elbow+front*(armed?6:1),2.6*size,1.9*size);
-  }
-  oval(reach*.55,0,reach*.17,width*.76);
-  oval(reach*.68,0,reach*.16,width);
-  oval(reach*.825,0,reach*.09,width*.47);
-  oval(reach*.935,0,reach*.12,5.4*size);
-  if(armed){
-    const grip=front*6,barrel=WP[e.wpn].len || 13;
-    limb(reach*.64,grip,reach*.64+side*barrel*.65,grip+front*barrel*.82,1.8,1.1);
-  }
-  g.save();g.translate(e.x,e.y);g.rotate(angle);
-  const fall=g.createLinearGradient(0,0,reach*1.12,0);
-  fall.addColorStop(0,'#000b');fall.addColorStop(.60,'#000c');fall.addColorStop(1,'#0008');
-  g.fillStyle=fall;g.fill(contour);g.restore();
-}
-function drawMovingBeam(g,mask,source,radius,half,left,top){
-  let moving=null;
-  if(SHADOWS)for(const e of ents){
-    if(e===source || !e.alive || e.kind!=='human')continue;
-    const dx=e.x-source.x,dy=e.y-source.y,dist=Math.hypot(dx,dy),angle=Math.atan2(dy,dx);
-    if(dist<1 || dist>=radius || Math.abs(angD(source.ang,angle))>half+Math.atan2(9,dist))continue;
-    if(npcBarrier(source,dx/dist,dy/dist,dist,null,'light')<dist-1)continue;
-    if(!moving){
-      movingBeamMask ||= winterCanvas(mask.width,mask.height);
-      moving=movingBeamMask.getContext('2d');moving.save();
-      moving.resetTransform();moving.globalCompositeOperation='copy';moving.drawImage(mask,0,0);
-      moving.setTransform(.5,0,0,.5,-left*.5,-top*.5);moving.globalCompositeOperation='destination-out';
-    }
-    paintHumanBeamShadow(moving,e,dist,angle);
-  }
-  if(moving)moving.restore();
-  g.save();
-  g.filter='blur(1.25px)';
-  g.drawImage(moving?movingBeamMask:mask,left,top,radius*2,radius*2);
-  g.restore();
-}
-function winterFlashlight(g,source){
-  const radius=330,half=.42;
-  const mask=winterBeamMask ||= winterCanvas(radius,radius);
-  const brush=mask.getContext('2d'),left=source.x-radius,top=source.y-radius;
-  const deck=S.flags.onLookout?1:S.flags.stationDeck?2:0;
-  if(lastWinterBeam && lastWinterBeam.deck===deck && lastWinterBeam.x===source.x && lastWinterBeam.y===source.y &&
-    lastWinterBeam.angle===source.ang && lastWinterBeam.rev===navRevision && lastWinterBeam.shadows===SHADOWS){
-    drawMovingBeam(g,mask,source,radius,half,left,top);return;
-  }
-  lastWinterBeam={deck,x:source.x,y:source.y,angle:source.ang,rev:navRevision,shadows:SHADOWS};
-  brush.setTransform(.5,0,0,.5,-left*.5,-top*.5);
-  brush.clearRect(left,top,radius*2,radius*2);
-  castLight(brush,source,source.ang,half,radius,.95);
-  if(SHADOWS && !winterFloor(source.x,source.y)){
-    brush.save();brush.globalCompositeOperation='destination-out';
-    for(const p of atlasProps)if(p.yard)paintYardBeamShadow(brush,p,source,radius,half);
-    for(const tree of treesInRect(left,top,left+2*radius,top+2*radius)){
-      const dx=tree.x-source.x,dy=tree.y-source.y,dist=Math.hypot(dx,dy);
-      if(dist<1 || dist>=radius)continue;
-      const angle=Math.atan2(dy,dx);
-      if(Math.abs(angD(source.ang,angle))>half+Math.atan2(tree.size*.25,dist))continue;
-      const length=Math.min(radius-dist+16,tree.size*(1.05+39/Math.max(26,dist)));
-      brush.save();brush.globalAlpha=.66;paintTreeCast(brush,tree,angle,length);
-      brush.restore();
-    }
-    if(deck===2 && bridgeHeight(source.y)+18>waypostTop()){
-      // A low sign casts a finite shadow on the platform below a raised lamp.
-      const elevation=bridgeHeight(source.y)+18;
-      for(const post of objs)if(post.k==='waypost'){
-        const x=post.x+post.w/2,y=post.y+post.h/2,dx=x-source.x,dy=y-source.y;
-        const dist=Math.hypot(dx,dy);if(!dist || dist>=radius)continue;
-        const length=Math.min(radius-dist,dist*waypostTop()/(elevation-waypostTop()));
-        const [px,py]=bridgeOffset(source.y,false,true);
-        brush.save();brush.translate(x-px,y-py);brush.rotate(Math.atan2(dy,dx));
-        const shade=brush.createLinearGradient(0,0,length||1,0);
-        shade.addColorStop(0,'#0009');shade.addColorStop(1,'transparent');
-        brush.fillStyle=shade;brush.beginPath();brush.ellipse(length/2,0,Math.max(1,length/2),2.3,0,0,Math.PI*2);brush.fill();brush.restore();
-      }
-    }
-    brush.restore();
-  }
-  drawMovingBeam(g,mask,source,radius,half,left,top);
-}
 
 bootBerezki();
 })();
