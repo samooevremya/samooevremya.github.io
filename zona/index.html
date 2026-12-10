@@ -11875,7 +11875,8 @@ function powderChunk(cx,cy){
   g.setTransform(.5,0,0,.5,halo-left/2,halo-top/2);
   function drift(x,y,rx,ry,angle,seed){
     if(x<left-rx || x>left+size+rx || y<top-rx || y>top+size+rx || marshDepth(x,y)>.25)return;
-    const image=bankArt[seed%bankArt.length];
+    // У деревьев за западным краем карты x отрицательный: номер варианта берём по модулю без знака.
+    const n=bankArt.length,image=bankArt[(seed%n+n)%n];
     g.save();g.translate(x,y);g.rotate(angle);g.drawImage(image,-rx,-ry*1.38,2*rx,2.76*ry);g.restore();
   }
   function along(x,y,length,vertical,width){
@@ -21384,12 +21385,18 @@ function drawResidenceFace(h,side){
     // Project continuous horizontal courses across the entire face. Adjacent bays
     // share one scale, so mullions and jambs remain joined as the camera moves.
     const rows=Math.min(tex.height,Math.max(1,Math.ceil(Math.abs(across)/2)));
+    // Each course runs 1.5 screen pixels under the next one, which is drawn over it.
+    // Two half-covered edges on one seam let the floor behind the wall show
+    // through as light stripes, most visibly across a dark open gateway.
+    const m=ctx.getTransform(),pixel=Math.hypot(m.a,m.b)*Math.abs(across)/tex.height;
+    const overlap=Math.min(tex.height/rows,1.5/pixel);
     for(let i=0;i<rows;i++){
       const f=1-i/rows,mid=f-.5/rows,scale=1+lift*mid,src=i*tex.height/rows;
+      const depth=Math.min(tex.height/rows+overlap,tex.height-src);
       ctx.save();
       ctx.transform(scale,0,-(along+lift*tex.width/2)/tex.height,-across/tex.height,
         along*mid+(along+lift*tex.width/2)*(f-mid),across*f);
-      ctx.drawImage(tex,0,src,tex.width,tex.height/rows,0,0,tex.width,tex.height/rows+.12);
+      ctx.drawImage(tex,0,src,tex.width,depth,0,0,tex.width,depth);
       ctx.restore();
     }
     paintWindowLamps(ctx,h,side,tex,lift,along,across);
