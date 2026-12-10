@@ -11897,6 +11897,28 @@ function drawFreshGround(g,x,y,w,h){
 }
 
 // Use the actual alpha silhouette and lit upper surfaces of the photographed objects.
+// Old snow on a horizontal surface. Wind packs one edge while boots and
+// blown grit expose the middle. Bake a few material variants once.
+const settledEdges=new Map();
+function settledSnow(g,x,y,w,h,seed,strength=1){
+  const key=Math.abs(Math.round(seed))%24;
+  let c=settledEdges.get(key);
+  if(!c){
+    c=winterCanvas(160,48);
+    const b=c.getContext('2d'),im=district.images.materials,s=im.width/2;
+    b.drawImage(im,6,6,s-12,s-12,0,0,c.width,c.height);
+    const pixels=b.getImageData(0,0,c.width,c.height),d=pixels.data;
+    for(let j=0;j<c.height;j++)for(let i=0;i<c.width;i++){
+      const n=vnoise(i+key*173,j+key*31,19),fine=vnoise(i,j+key*43,4);
+      const left=.12+.21*n,right=.045+.14*vnoise(i+key*57,j,14);
+      const u=(i+.5)/c.width;
+      const bank=Math.max(1-u/left,1-(1-u)/right);
+      d[(j*c.width+i)*4+3]=255*groundEase(clamp(.17+bank+.42*(fine-.5),0,1))*(.65+.35*n);
+    }
+    b.putImageData(pixels,0,0);settledEdges.set(key,c);
+  }
+  g.save();g.globalAlpha*=strength;g.drawImage(c,x,y,w,h);g.restore();
+}
 const snowSkins=new WeakMap();
 function powderSkin(source,roof=false){
   if(snowSkins.has(source))return snowSkins.get(source);
@@ -17106,6 +17128,7 @@ function drawBaseGate(g,p,mapView,shadow=false){
     g.drawImage(im,116,42,284,183,0,0,64,36);g.restore();
     const steel=district.images.steelPost;
     hardwareSpan(g,steel,hinge+dx,at+dy,endX+ex,endY+ey,2.7);
+    beam(g,hinge+dx,at+dy-.6,endX+ex,endY+ey-.6,.95,'#c6cfd1a6');
     hardwareSpan(g,steel,hinge,at,endX,endY,2);
     hardwareSpan(g,steel,endX+ex,endY+ey,endX,endY,2.5);
     for(const k of [.2,.77])g.drawImage(district.images.gateHinge,hinge+dx*k-2,at+dy*k-3,4,6);
@@ -18731,6 +18754,18 @@ function winterRailBed(variant){
     const cover=lerp(.09,.025+.48*pocket,clamp(taper,0,1))*(1-.84*timber)*(.12+.88*rail);
     pixels.data[(y*c.width+x)*4+3]*=1-cover;
   }
+  // Restore the narrow steel crown from beneath the blown powder. Flanking
+  // dark iron and scattered fasteners give depth without outlining each tie.
+  for(const fraction of [.265,.732]){
+    const center=Math.round(fraction*c.height);
+    for(let x=0;x<c.width;x++){
+      const scour=.28+.64*vnoise(x+variant*23,center,41);
+      for(const [dy,tone,amount] of [[-1,133,.78],[0,111,.61],[2,50,.51]]){
+        const k=4*((center+dy)*c.width+x);
+        for(let q=0;q<3;q++)pixels.data[k+q]=lerp(pixels.data[k+q],tone+(q-1)*2,scour*amount);
+      }
+    }
+  }
   g.putImageData(pixels,0,0);
   return c;
 }
@@ -20004,6 +20039,7 @@ function paintYardFooting(g,p,foreground){
     const x=p.x+(u-.5)*p.width,y=top+v*p.height;
     if(foreground){
       g.save();g.globalAlpha*=.74;
+      if(p.key==='swing')snowDrift(g,x,y-2.1,r*.97,3.8,-.12,53+Math.round(u*80));
       snowDrift(g,x+.8,y+.5,r*.83,2.2,-.12,Math.round(u*80));g.restore();
     }else{
       packedSnow(g,x,y,r*1.4,4,.38);
@@ -20017,8 +20053,9 @@ function paintWornYardSnow(g,p){
   // Утоптанный снег светлее тени: серые пятна не должны читаться как тень под снарядом.
   g.globalAlpha*=.42;
   if(p.key==='swing'){
-    g.rotate(-.04);
-    g.drawImage(scrape,-35,-22,30,62);g.drawImage(scrape,6,-28,29,69);
+    g.globalAlpha=.76;g.rotate(-.04);
+    g.drawImage(scrape,-34,-22,27,58);g.drawImage(scrape,5,-29,30,70);
+    packedSnow(g,-20,4,8,15,.41);packedSnow(g,20,1,7,18,.48);
   }else if(p.key==='slide'){
     g.rotate(.045);g.drawImage(snow,-19,14,37,54);
     g.drawImage(scrape,-13,-40,26,24);
@@ -20058,10 +20095,20 @@ function prepareYardEquipment(p,source){
   const w=Math.round(p.width*scale),h=Math.round(p.height*scale),pad=32;
   const c=winterCanvas(w,h),g=c.getContext('2d',{willReadFrequently:true});
   g.imageSmoothingQuality='high';g.drawImage(source,0,0,w,h);
+  // Old powder clings to upward-facing ledges even between snowfalls.
+  g.save();g.globalAlpha=.50;g.drawImage(powderSkin(source),0,0,w,h);g.restore();
+  if(p.key==='swing'){
+    // Keep wear on the boards as they move with their chains.
+    for(const [i,[left,right]] of swingBays.entries()){
+      g.save();g.globalCompositeOperation='source-atop';
+      settledSnow(g,(left+.022)*w,.72*h,(right-left-.044)*w,.065*h,41+i,i?.94:.48);
+      g.restore();
+    }
+  }
   const pixels=g.getImageData(0,0,w,h),rgba=pixels.data,z=new Float32Array(w*h);
   // Embed only ground contacts in the crust. Hanging seats and the raised plank stay clear.
   for(const [u,v,r] of (p.shoreWork?.feet || yardFeet[p.key])){
-    const cx=u*w,cy=v*h,radius=r*scale,lip=scale*(p.key==='roundabout'?4:3);
+    const cx=u*w,cy=v*h,radius=r*scale,lip=scale*(p.key==='swing'?5:p.key==='roundabout'?4:3);
     for(let x=Math.max(0,Math.floor(cx-radius));x<Math.min(w,cx+radius);x++){
       const edge=Math.sqrt(Math.max(0,1-((x-cx)/radius)**2));
       const surface=cy-lip*edge+scale*(vnoise(x+p.x,cy+p.y,6)-.5);
@@ -20739,6 +20786,26 @@ function doorRoomLight(p){
 // поэтому пятно начинается от стены и ярче всего вблизи. С верхних этажей
 // свет ложится дальше, шире и слабее.
 const windowSpillSprites=new Map();
+const stationSpillGeometry=new Map();
+function stationSpill(p,x,y,nx,ny){
+  const lamps=roomLamps(p.room),key=x+','+y;
+  let cached=stationSpillGeometry.get(key);
+  if(!cached || cached.rev!==navRevision || cached.weights.length!==lamps.length){
+    const weights=lamps.map(lamp=>{
+      const strength=lampFalloff(lamp,p.x,p.y,2);
+      const tx=x-lamp.x,ty=y-lamp.y;
+      return [strength && lampSeen(lamp,p.x,p.y)?strength:0,
+        clamp((tx*ny-ty*nx)/Math.max(28,tx*nx+ty*ny),-.95,.95)];
+    });
+    cached={rev:navRevision,weights};stationSpillGeometry.set(key,cached);
+  }
+  let total=0,moment=0;
+  for(let i=0;i<lamps.length;i++){
+    const [falloff,slope]=cached.weights[i],weight=lamps[i].s*falloff;
+    total+=weight;moment+=weight*slope;
+  }
+  return {total,lean:total?moment/total:0};
+}
 function windowSpillSprite(width,floor){
   const key=Math.round(width)+':'+floor;
   let c=windowSpillSprites.get(key);
@@ -20783,7 +20850,8 @@ function windowSpill(g,s,tint){
   const level=s.level*(s.floor>1?.5/s.floor:1)*(s.fire?.26:1);
   if(level<.02)return;
   g.save();g.globalAlpha*=(tint?.24:.4)*level;
-  g.transform(s.ny,-s.nx,s.nx,s.ny,s.x,s.y);
+  const lean=s.lean||0,reach=s.reach||1;
+  g.transform(s.ny,-s.nx,(s.nx+s.ny*lean)*reach,(s.ny-s.nx*lean)*reach,s.x,s.y);
   const c=windowSpillSprite(s.w,s.floor);
   g.drawImage(c,-c.width/2,0);
   g.restore();
@@ -20806,7 +20874,17 @@ function windowSpills(inView){
         const x=h.x*T+(side===1?w:side%2?0:u),y=h.y*T+(side===2?d:side%2?u:0);
         if(!inView(x,y,80))continue;
         const fire=windowFire(h),level=windowLight(h,side,u,floor)*fade*(fire?windowFlicker(h,side,u):1);
-        if(level>.02)out.push({x,y,nx,ny,w:h.residenceWalls?pane.w:26,floor,level,fire});
+        if(level<=.02)continue;
+        let lean=0,reach=1,power=level;
+        if(h===stationHouse){
+          const p=paneRoomPoint(h,side,u,floor);
+          if(!p)continue;
+          const spill=stationSpill(p,x,y,nx,ny),total=spill.total;
+          if(!total)continue;
+          lean=spill.lean;reach=.55+.49*Math.min(1,total);
+          power*=Math.min(1,.17+total*.91);
+        }
+        out.push({x,y,nx,ny,w:h.residenceWalls?pane.w:26,floor,level:power,fire,lean,reach});
       }
     }
   }
@@ -21490,7 +21568,7 @@ function paintRaisedScenery(g,p,mapView){
         const t=picket.top/30;
         const u=picket.x*p.span/Math.ceil(p.span)-n*t,v=-m*t-1;
         g.drawImage(lookoutBoard(p.variant,false),24,4,32,12,u-picket.w/2,v-1.5,picket.w,3.2);
-        beam(g,u-picket.w/2,v-.85,u+picket.w/2,v-.85,.65,'#aba191');
+        beam(g,u-picket.w/2,v-.85,u+picket.w/2,v-.85,.95,'#c7c9bed4');
       }
     }else{
       const art=ART.m.sprites.c1_fence_mesh;
@@ -21524,7 +21602,7 @@ function paintRaisedScenery(g,p,mapView){
     if(o.wallFlue){
       paintBarrackStove(g,o,p);
     }else{
-      g.drawImage(district.images[o.garrisonArt],o.x,o.y,o.w,o.h);
+      g.drawImage(o.garrisonArt==='garrisonCot'?garrisonLinen(o):district.images[o.garrisonArt],o.x,o.y,o.w,o.h);
       if(o.garrisonArt==='garrisonDesk')drawCommandChart(g,o);
     }
     g.restore();return;
@@ -21542,7 +21620,11 @@ function paintRaisedScenery(g,p,mapView){
   }
   if(o.stationArt){
     if(o.fitting==='generator'){
-      g.drawImage(district.images[o.stationArt],x+dx*.35,y+dy*.35,w,h);
+      const skin=district.images[o.stationArt];
+      g.drawImage(skin,x+dx*.35,y+dy*.35,w,h);
+      if(!winterFloor(p.x,p.y)){
+        g.save();g.globalAlpha*=.32;g.drawImage(powderSkin(skin),x+dx*.35,y+dy*.35,w,h);g.restore();
+      }
     }else{
       // The feet stay on the contact marks as the seat or tabletop projects upwards.
       for(const u of [.13,.87])for(const v of [.2,.8]){
@@ -21655,6 +21737,7 @@ function paintRaisedScenery(g,p,mapView){
         shoreEllipse(g,u,v+plank*.48,.7,.62,'#50473c');
       }
     }
+    if(outside)settledSnow(g,-length/2,-depth/2,length,depth,seed);
     if(outside && !mapView && S.flags.freshSnow?.open){
       g.globalAlpha*=S.flags.freshSnow.open*.57;
       g.drawImage(district.snowStamp,-length/2,-depth/2,length,depth*.53);
@@ -21904,6 +21987,7 @@ function paintWinterCrate(g,p,mapView){
   g.fillStyle='#514638';g.fillRect(x+dx,y+dy,w,h+.4);
   beam(g,x+dx,y+dy+h,x+dx+w,y+dy+h,1.4,'#615341');
   drawCaseLid(g,o,x+dx,y+dy,w,h);
+  if(!wet && !winterFloor(p.x,p.y))settledSnow(g,x+dx+1,y+dy+1,w-2,h-2,seed);
   if(snowy){
     // A low bank crosses the foot of the windward plank and tails off along one corner.
     const drift=hash2(o.x+7,o.y+53);
@@ -22726,7 +22810,9 @@ function stationSign(g,x,y,label,mounted=false,west=false,mapView=false){
     snowDrift(g,-1.1,1.2,6,2.5,-.2,84);
   }
   g.translate(dx,dy-(mounted?0:h*.42));g.rotate(mounted?0:west?-.045:.032);
-  g.drawImage(face,-w/2,-h/2,w,h);g.restore();
+  g.drawImage(face,-w/2,-h/2,w,h);
+  if(!mounted)settledSnow(g,-w/2+1,-h/2+.15,w-2,1.8,w,.86);
+  g.restore();
 }
 // Keep the concrete and safety line together beneath the same windblown edge.
 function stationPlatformSurface(){
@@ -22778,7 +22864,7 @@ function paintStationGround(g,left,right){
       const center=j*95+rand()*80,width=72+rand()*116,side=rand()<.5?-1:1;
       const reach=12+rand()*32;
       g.save();g.translate(center,y+side*(13+rand()*8));g.rotate((rand()-.5)*.12);
-      g.globalAlpha=.37+rand()*.49;
+      g.globalAlpha=.23+rand()*.39;
       g.drawImage(district.snowStamp,-width/2,-reach/2,width,reach);g.restore();
     }
     if(left<stop+4 && right>stop-46){
@@ -22840,6 +22926,8 @@ function paintStationBridge(g){
   const steel=district.images.steelPost;
   const flight=bridgeFlight,deck=h-2*flight;
   g.drawImage(district.images.bridgeWalk,x,y+flight,w,deck);
+  for(let offset=0;offset<deck;offset+=25)
+    settledSnow(g,x,y+flight+offset,w,Math.min(25,deck-offset),Math.floor(offset/25)+71);
   const tread=district.images.bridgeNosing,size=tread.width,steps=Math.ceil(flight/8);
   for(const north of [true,false]){
     g.save();
@@ -22849,6 +22937,7 @@ function paintStationBridge(g){
       const top=i*flight/steps,depth=flight/steps;
       const cut=(i*19)%54;
       g.drawImage(tread,cut,0,size-54,tread.height,0,top,w,depth+.22);
+      settledSnow(g,0,top,w,depth,i+(north?19:3));
       beam(g,.5,top+depth-.35,w-.5,top+depth-.35,.85,'#423d34b0');
     }
     g.restore();
@@ -22930,6 +23019,7 @@ function drawBridgeTreads(g){
         g.fillStyle='#352f2a73';g.fillRect(x+px,y+py,w,dy-py);
       }
       g.drawImage(skin,cut,2,skin.width-52,skin.height-4,x+dx,y+dy,w,run+.32);
+      settledSnow(g,x+dx,y+dy,w,run,i+(north?19:3));
       if(fresh){
         const snow=powderSkin(skin,true);
         g.save();g.globalAlpha*=fresh*.85;
@@ -22958,7 +23048,10 @@ function paintBridgeRails(g,mapView=false){
       const y=b.north+span*i/count,[dx,dy]=raisedOffset(x,y,27,mapView);
       const [ux,uy]=bridgeOffset(y,mapView),top=[x+ux+dx,y+uy+dy];
       hardwareSpan(g,district.images.steelPost,...top,x+ux,y+uy,4.6,true);
-      if(previous)hardwareSpan(g,district.images.steelPost,...previous,...top,2.8);
+      if(previous){
+        hardwareSpan(g,district.images.steelPost,...previous,...top,2.8);
+        beam(g,previous[0]-.35,previous[1],top[0]-.35,top[1],.9,'#c9d1d1b3');
+      }
       previous=top;
     }
   }
@@ -22994,6 +23087,29 @@ function stoveIn(room,x=P?.x||0,y=P?.y||0){
   return room===pumpRoom?pumpHeater:room?.heater;
 }
 function stoveBurning(stove){return stove && (stove.permanent || (S.flags[stove.flag]||0)>S.min);}
+// Keep the photographed iron frame. Only the pillow and tucked cloth change between beds.
+const cotLinens=new Map();
+function garrisonLinen(o){
+  const photo=district.images.garrisonCot,variant=o.linen;
+  if(!variant)return photo;
+  if(cotLinens.has(variant))return cotLinens.get(variant);
+  const c=winterCanvas(photo.width,photo.height),g=c.getContext('2d');
+  g.drawImage(photo,0,0);
+  g.save();
+  if(variant%2){g.translate(c.width,0);g.scale(-1,1);}
+  g.drawImage(photo,0,0,c.width,61,0,0,c.width,61);g.restore();
+  // Select a different span of the textile for each tuck. The foot rail stays in front.
+  const cuts=[[0,0],[80,115],[62,119],[119,87],[89,97],[66,144]];
+  const [start,span]=cuts[variant];
+  g.save();g.beginPath();g.roundRect(5,61,c.width-10,153,4);g.clip();
+  if(variant%3){g.translate(c.width,0);g.scale(-1,1);}
+  g.drawImage(photo,6,start,c.width-12,span,4,60,c.width-8,157);
+  if(variant===2 || variant===4){
+    g.drawImage(photo,7,191,c.width-14,18,4,61,c.width-8,17);
+    beam(g,5,78,c.width-5,78,1.3,'#2e302a81');
+  }
+  g.restore();cotLinens.set(variant,c);return c;
+}
 function makeBase(){
   for(const r of baseRooms){
     r.n=1;house(r.x,r.y,r.w,r.h,r.doors,CO,0,'conc');
@@ -23002,6 +23118,7 @@ function makeBase(){
       const special=['surgery','tools','counter','mapDesk'].includes(type);
       const o=putFurniture(type==='nightstand'?'stool':special?'desk':type,(r.x+u)*T,(r.y+v)*T,turn*Math.PI/2,'base-'+r.kind);
       o.basePlaced=true;
+      if(type==='bedroll')o.linen=Math.floor(hash2(Math.round(o.x),Math.round(o.y))*6);
       const furniture={bedroll:['garrisonCot',25,58],nightstand:['garrisonNightstand',13,16],
         stove:['barrackFlueStove',24,39],mapDesk:['garrisonDesk',59,38]};
       if(furniture[type]){
@@ -23215,9 +23332,23 @@ function prepareBaseLorry(){
   const [,,w,h]=ART.m.sprites.c1_army0.rect,c=winterCanvas(w,h+12),g=c.getContext('2d');
   for(const u of lorryAxles)for(const side of [-1,1]){
     const v=lorryTyreRow(u,side);
-    g.drawImage(district.images.lorryTread,(u-.065)*w,v*c.height-w*.022,w*.13,w*.044);
+    g.drawImage(district.images.lorryTread,(u-.065)*w,v*c.height-w*.025,w*.13,w*.056);
   }
   g.drawImage(district.images.winterLorryBody,0,6,w,h);
+  // A narrow swept area reveals the sloping windscreen between cab and bonnet.
+  g.save();g.translate(0,6);g.scale(w,h);
+  const glass=g.createLinearGradient(.752,0,.802,0);
+  glass.addColorStop(0,'#444a4ae0');glass.addColorStop(.4,'#667579da');glass.addColorStop(1,'#363e3ddc');
+  g.beginPath();g.moveTo(.757,.22);g.lineTo(.79,.246);g.lineTo(.8,.765);g.lineTo(.758,.795);
+  g.closePath();g.fillStyle=glass;g.fill();
+  beam(g,.771,.24,.782,.77,.004,'#7c817785');
+  g.restore();
+  // Mirror stems meet the cab at the windscreen posts.
+  for(const side of [-1,1]){
+    const cy=6+h*(side<0?.21:.81),ey=cy+side*h*.058;
+    beam(g,w*.774,cy,w*.795,ey,Math.max(1,w*.007),'#544f44');
+    shoreEllipse(g,w*.798,ey,w*.016,h*.018,'#5d625a',-.13*side);
+  }
   district.images.baseLorry=c;
 }
 function paintLorryFooting(g,p){
@@ -23413,7 +23544,7 @@ function paintGarrisonTower(g,mapView){
     steel([x0,y1,z-3],[x1,y1,z-3],4);
     const rows=Math.ceil((y1-y0)/6),pitch=(y1-y0)/rows;
     for(let j=0;j<rows;j++)deck(x0,y0+j*pitch,z,x1-x0,pitch,lookoutBoard(j+5,true));
-    if(!mapView)deckSnow(x0,y0,x1,y1,z,Math.round(x0*7+y0*13));
+    deckSnow(x0,y0,x1,y1,z,Math.round(x0*7+y0*13));
   }
   function rail(ax,ay,bx,by,z){
     steel([ax,ay,z-2],[ax,ay,z+16],1.8);
@@ -23501,7 +23632,7 @@ function paintGarrisonTower(g,mapView){
     const y0=-31+j*6,left=y0>=17?landingLeft:-32;
     deck(left,y0,rise,32-left,6,lookoutBoard(j+5,true));
   }
-  if(!mapView){deckSnow(-32,-31,32,17,rise,911);deckSnow(landingLeft,17,32,41,rise,913);}
+  deckSnow(-32,-31,32,17,rise,911);deckSnow(landingLeft,17,32,41,rise,913);
   steel([landingLeft,41,rise],[32,41,rise],2.6);
   rail(landingLeft,41,-14,41,rise);rail(-14,41,32,41,rise);rail(32,-31,32,41,rise);
   g.restore();
@@ -23814,6 +23945,12 @@ function supplyPipe(g,x1,y1,x2,y2,shadow=true,worldLength=Math.hypot(x2-x1,y2-y1
         beam(b,u,v,u+.3,v+1+grain()*4,.45+grain()*.65,'#90664988');
       }
     }
+    // Only the upward arc holds old powder; the undercut and bolted shoes stay dark.
+    for(let i=0;i<bays;i++){
+      const drift=grain(),width=bay*(.35+.53*drift);
+      b.save();b.globalAlpha=.48+.22*drift;
+      b.drawImage(district.snowStamp,i*bay+bay*.05,0,width,4.6);b.restore();
+    }
     pipeSurfaces.set(span,skin);
   }
   if(shadow)beam(g,x1+2,y1+4,x2+2,y2+4,9,'#49515766');
@@ -23993,7 +24130,8 @@ function lookoutBoard(seed,exposed){
   shade.addColorStop(0,'#ece6d440');shade.addColorStop(.35,'#72655208');shade.addColorStop(.82,'#39352820');shade.addColorStop(1,'#352e2694');
   b.fillStyle=shade;b.fillRect(0,0,192,25);
   if(exposed){
-    b.globalAlpha=.26;b.drawImage(district.snowStamp,rng()*125-28,-8-rng()*5,86+rng()*67,20+rng()*10);
+    settledSnow(b,0,0,192,25,variant,.97);
+    b.globalAlpha=.47;b.drawImage(district.snowStamp,rng()*125-28,-8-rng()*5,86+rng()*67,20+rng()*10);
     b.globalAlpha=.13;b.drawImage(district.snowStamp,139+rng()*20,1,63,11);b.globalAlpha=1;
   }
   const split=rng()*100,y=5+rng()*14;
@@ -25104,6 +25242,10 @@ function drawAtlasProp(g,p,mapView=false){
   g.transform(cs*p.flip,sn*p.flip,-sn-dx/rise,cs-dy/rise,0,0);
   const surface=p.exposed||district.images[p.key];
   g.drawImage(surface,-p.width/2,-p.foot*h,p.width,h);
+  if(p.key!=='roastspit' && p.key!=='baseLorry'){
+    g.save();g.globalAlpha*=p.burial?.27:.34;
+    g.drawImage(powderSkin(surface),-p.width/2,-p.foot*h,p.width,h);g.restore();
+  }
   if(!mapView && p.key!=='roastspit')drawFreshSkin(g,surface,-p.width/2,-p.foot*h,p.width,h);
   g.restore();
   if(p.key==='netrack' || p.key==='wood'){
@@ -25149,6 +25291,11 @@ function paintRoadCulvert(g){
     // Just the flared mouth of the original rusted pipe is exposed. Its
     // cut edge points out into the ditch and its sleeve disappears in snow.
     g.drawImage(ART.images[spr.atlas],u+74,v+75,31,24,-13,-8,18,15);
+    // The outward face is seen obliquely; its lower lip sits in the thaw channel.
+    shoreEllipse(g,3,-.25,3.8,6.45,'#726858',-.15);
+    shoreEllipse(g,3.9,.05,2.95,5.25,'#363a36',-.15);
+    shoreEllipse(g,4.35,.9,2.1,3.9,'#292f2f',-.15);
+    snowDrift(g,-3,-5.7,6,2.1,-.12,53+side);
     // Stones hold the shoulder above the mouth. Keep the throat and its
     // shadow clear, with loose fill gathering along the lower rim.
     for(const [ox,oy,w] of [[-7,-7,11],[-11,4,8],[-3,6.5,7],[8,7,4]]){
@@ -25854,7 +26001,7 @@ function paintLakeSurface(g,l,t,r,b,sun=null){
     if(lake[k]>0){anyLake=true;if(open<.99)z[k]=sastrugiHeight(x,y);}
     if(i<0 || j<0 || i>=n || j>=n || depth<=0 || field[k]<.47)continue;
     const p=(j*n+i)*4;
-    if(open>0)anyIce=true;
+    if(field[k]>.52)anyIce=true;
     iL=Math.min(iL,i);iR=Math.max(iR,i);jT=Math.min(jT,j);jB=Math.max(jB,j);
     const [deep,milk]=lakeIceTone(x,y);
     let R=56+46*deep,G=72+48*deep,B=84+48*deep;
@@ -25913,7 +26060,16 @@ function paintLakeSurface(g,l,t,r,b,sun=null){
         const u=(L+(px+.5)*H-ox)/step+1,i0=clamp(Math.floor(u),0,M-2),du=clamp(u-i0,0,1),q=j0*M+i0;
         if(field[q]<.45 && field[q+1]<.45 && field[q+M]<.45 && field[q+M+1]<.45)continue;
         const f=(field[q]*(1-du)+field[q+1]*du)*(1-dv)+(field[q+M]*(1-du)+field[q+M+1]*du)*dv;
-        const a=alpha[py*mw+px]=lakeBareCut(f);mask.data[(py*mw+px)*4+3]=255*a;
+        // Wind sorts fine powder into long wisps below the lip of the harder crust.
+        let coverage=lakeBareCut(f);
+        if(f>.521 && f<.613){
+          const wx=L+(px+.5)*H,wy=Tp+(py+.5)*H;
+          const along=wx*.94-wy*.34,across=wx*.34+wy*.94;
+          const drift=vnoise(along*.13,across,4.7),grit=hash2(Math.floor(wx),Math.floor(wy));
+          const edge=f+.049*(drift-.5)+.011*(grit-.5);
+          coverage=.68*lakeBareCut(edge)+.32*groundEase((edge-.536)/.065);
+        }
+        const a=alpha[py*mw+px]=coverage;mask.data[(py*mw+px)*4+3]=255*a;
       }
     }
     ig.setTransform(1,0,0,1,0,0);
@@ -30327,7 +30483,19 @@ function winterTreeArt(id, quarterTurn){
   const atlas=district.images.objects, cell=atlas.width/3;
   const crown=winterCanvas(cell,cell), g=crown.getContext('2d');
   g.translate(cell/2,cell/2);g.rotate(quarterTurn*2.39996);g.scale(.95+(quarterTurn%3)*.024,1-(quarterTurn%4)*.035);
-  g.drawImage(atlas,id%3*cell,Math.floor(id/3)*cell,cell,cell,-cell/2,-cell/2,cell,cell);
+  const sx=id%3*cell,sy=Math.floor(id/3)*cell;
+  if(id===7){
+    // Warp the photographed crown continuously about its trunk. Unequal growth
+    // on either side keeps fine twigs joined; the shadow uses the same silhouette.
+    const stretch=[.72,1.03,.86,.96,.78,1,.69,.89][quarterTurn];
+    const asymmetric=winterCanvas(cell,cell),b=asymmetric.getContext('2d');
+    g.scale(stretch,1);
+    for(let row=0;row<cell;row++){
+      const v=(row-cell*.5)/cell,offset=v*v*cell*(quarterTurn%2?.58:-.42);
+      b.drawImage(atlas,sx,sy+row,cell,1,offset,row,cell,1);
+    }
+    g.drawImage(asymmetric,-cell/2,-cell/2);
+  }else g.drawImage(atlas,sx,sy,cell,cell,-cell/2,-cell/2,cell,cell);
   g.globalCompositeOperation='source-atop';
   const rand=mulberry32(id*715+quarterTurn);
   for(let i=0;i<36;i++){const u=(rand()-.5)*cell*.85,v=(rand()-.5)*cell*.82;shoreEllipse(g,u,v,3+rand()*12,2+rand()*5,'#e1e7e477',rand()*3);}
