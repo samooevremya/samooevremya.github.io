@@ -8297,7 +8297,7 @@ function wallTexture(h, side, len, wood, kind) {
   dim.addColorStop(1, 'rgba(23,21,16,.04)');
   g.fillStyle = dim;
   g.fillRect(0, 0, len, 88);
-  if(wood && h.sillBanks)for(const bank of h.sillBanks[side])paintSillBank(g,bank,true);
+  if(h.sillBanks)for(const bank of h.sillBanks[side])paintSillBank(g,bank,true);
   if (h.storeys) winterFacade(c,h,ds);
   walls.set(key, c);
   return c;
@@ -18253,86 +18253,66 @@ function apartmentSnow(g,row,x,y,width,depth,angle,mirror,opacity=1){
   g.drawImage(sheet,0,row*cell,sheet.width,cell,-width/2,-depth/2,width,depth);
   g.restore();
 }
-// Lay a continuous snow surface in room coordinates. Its deep end is held by
-// the exterior wall. At the corridor the two jambs funnel it into a steep lip.
-function apartmentSnowFloor(d){
-  const inset=3.55*T,span=5*T,back=(d.v<5?d.v-1:10-d.v)*T;
-  const front=d.h*T/2,margin=front+11,res=2;
-  const c=winterCanvas(Math.ceil(span*res),Math.ceil((back+margin+T)*res));
-  const g=c.getContext('2d'),seed=d.snowRow*91,phase=hash2(seed,1)*6.28;
-  // Sample the same scanned snow that lies outside the windows.
-  g.scale(res,res);g.translate(19*d.snowRow,13*d.snowRow);
-  g.fillStyle=district.surface.powder;
-  g.fillRect(-19*d.snowRow,-13*d.snowRow,c.width/res,c.height/res);
-  const pixels=g.getImageData(0,0,c.width,c.height),data=pixels.data;
-  const width=c.width,height=c.height,levels=new Float32Array(width*height);
-  const ridge=23+12*hash2(seed,4),inward=d.v<5?-1:1;
-  const halfGap=.8*T,driftLeft=.12+hash2(seed,2)*.82;
-  const fan=.07+.46*hash2(seed,5),eddy=(hash2(seed,6)-.48)*39;
-  const fetch=24+20*hash2(seed,7),lean=(hash2(seed,8)-.5)*.49;
-  const ramp=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
-  for(let j=0;j<height;j++)for(let i=0;i<width;i++){
-    const x=(i+.5)/res-inset,v=(j+.5)/res-margin,k=j*width+i;
-    const grain=(data[k*4]-208)*.095;
-    const wav=Math.sin(x*.058+phase)+.48*Math.sin(x*.136-phase);
-    const bend=Math.sin(v*.034+phase)*7+Math.sin(v*.082-phase)*2;
-    // A diagonal run from the damaged window spreads along the back wall.
-    const roomDepth=clamp(v/back,0,1);
-    const axis=-v*driftLeft+bend+eddy*Math.sin(roomDepth*Math.PI);
-    const spread=halfGap+16+fan*Math.max(0,v);
-    const flank=spread-Math.abs(x-axis)+3*Math.sin(v*.123+x*.054+phase)+grain;
-    const channel=ramp((flank+11)/31);
-    const backfill=ramp((v-back+fetch+13*Math.sin(x*.045+phase))/fetch);
-    const tail=1-.50*ramp((v-12)/back);
-    const plume=channel*tail+(1-channel*tail)*backfill*(.38+.23*hash2(seed,4));
-    const shoulder=Math.max(0,Math.abs(x)-halfGap);
-    // Outside the jambs only a thin dust line can wrap onto the corridor wall.
-    const lip=-front-3+3.1*wav+x*lean*.45+Math.min(38,shoulder*1.25);
-    const approach=v-lip+grain;
-    const sill=ramp((approach+3)/28);
-    const crest=13*Math.exp(-((v-3-4*wav-x*lean)**2)/155);
-    const furrow=Math.sin(v*.124+x*.060+phase+1.2*Math.sin(x*.05));
-    const fold=v+x*.30-7*Math.sin(x*.06+phase);
-    const crust=4.2*ramp((fold+4)/3)*(1-ramp((fold+1)/11));
-    const relief=3.3*furrow+1.6*Math.sin(x*.12+v*.063-phase)+crust+grain*.20;
-    levels[k]=Math.max(0,(ridge+crest+relief)*plume*sill);
-    const loose=ramp((flank+17+grain*1.6)/26);
-    const powder=Math.max(loose,backfill)*ramp((approach+9+grain)/27);
-    data[k*4+3]=255*Math.max(ramp(levels[k]/9),powder*.70);
+// In these coordinates the jambs are at v=0 and the outside wall is at v=back.
+// Accumulation at the window, wind scour on the boards and the low drift
+// caught in the doorway have different widths and depths.
+function apartmentSnowFloor(r,d){
+  const inset=3.55*T,span=5*T,back=(d.v<5?d.v-1:10-d.v)*T,margin=1.12*T,res=2;
+  const seed=d.snowRow*91,rand=mulberry32(seed),side=d.v<5?0:2;
+  const windows=roomWindowBays(r)?.[side]?.filter(w=>w.u>(d.u-3.55)*T && w.u<(d.u+1.45)*T)||[];
+  const broken=windows.filter(w=>w.take===3 || w.take===4);
+  const candidates=broken.length?broken:windows;
+  const source=(candidates[Math.floor(rand()*candidates.length)]?.u ?? (d.u-1.6)*T)-d.u*T;
+  const lee=source< -25?1:-1,offset=(rand()-.5)*18,reach=15+rand()*7;
+  const c=winterCanvas(span*res,Math.ceil((back+margin)*res)),g=c.getContext('2d');
+  // Furrows in the scanned drifts run downwind from the sash. A separate
+  // crosswind deposit banks against the jambs; worn boards show at its sides.
+  g.save();g.scale(res,res);g.translate(inset,margin);
+  const trailX=source*.38+lee*(6+rand()*11),trailV=back*.40;
+  const angle=Math.atan2(trailV-back,trailX-source);
+  const fetch=Math.hypot(trailX-source,back-trailV);
+  apartmentSnow(g,d.snowRow,source*.56-20,back-15,154+rand()*22,90,lee*.13,lee,.90);
+  apartmentSnow(g,6+d.snowRow%3,(source+trailX)*.5,(back+trailV)*.54,fetch*1.52,98,angle+.31*lee,1,.70);
+  apartmentSnow(g,5+d.snowRow%4,offset,10,96,55,-lee*.11,lee,.88);
+  g.restore();
+  const im=g.getImageData(0,0,c.width,c.height),data=im.data;
+  // Sample the outdoor snow grain at world scale so the sheltered half-tones
+  // retain the same granularity as the snow immediately outside the building.
+  g.save();g.scale(res,res);g.translate(-seed%97,-seed%53);
+  winterPaving(g,'powder',seed%97,seed%53,span,back+margin+1);g.restore();
+  const powder=g.getImageData(0,0,c.width,c.height).data;
+  const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
+  for(let j=0;j<c.height;j++)for(let i=0;i<c.width;i++){
+    const x=(i+.5)/res-inset,v=(j+.5)/res-margin,k=4*(j*c.width+i);
+    const grain=vnoise(x+seed,v,5)-.5,fine=hash2(i+seed,j)-.5;
+    const toe=-reach+4*Math.sin(x*.064+seed)+.18*Math.abs(x-offset)+grain*3;
+    const sideReach=.8*T+6+.20*Math.max(v,0)-Math.abs(x-offset*.15);
+    const throat=smooth((sideReach+2*grain)/6)*smooth((v-toe+2*grain+fine)/9);
+    const sill=throat*smooth((36-v+6*Math.sin(x*.06+seed))/20);
+    const fromPhoto=data[k+3]/255;
+    const doorMask=v<0?throat:1;
+    // The lee side fills first. A broad snow bed at the window reaches the
+    // doorway obliquely; its thin margin reveals scattered islands of wood.
+    const t=clamp(v/back,0,1),axis=lerp(offset,source*.64-12,t)+lee*9*Math.sin(t*Math.PI);
+    const breadth=22+25*t+10*t*t;
+    const windEdge=breadth-Math.abs(x-axis)+6*Math.sin(x*.033+v*.046+seed)+grain*3;
+    const dust=smooth((windEdge+9+fine*4)/20)*smooth((v-toe+grain*3)/18)*doorMask;
+    const alpha=Math.max(fromPhoto*.85*doorMask,sill,dust);
+    if(!alpha){data[k+3]=0;continue;}
+    const lum=.30*data[k]+.59*data[k+1]+.11*data[k+2];
+    const broad=vnoise(x+seed*.8,v+seed,32)-.5;
+    const crest=Math.exp(-(((x-axis+8)/breadth)**2)-.7*((back-v)/back)**2);
+    const frost=169+13*t+10*crest+14*broad+grain*9+fine*6;
+    const texture=(powder[k]*.30+powder[k+1]*.59+powder[k+2]*.11-205)*.34;
+    const tone=lerp(frost,54+lum*.70,fromPhoto*.84)+texture-8*(1-alpha);
+    data[k]=tone;data[k+1]=tone+4;data[k+2]=tone+6;
+    data[k+3]=Math.round(255*alpha);
   }
-  // Project the height field in the same cutaway view as the jambs. Paint
-  // distant samples first so a near crest hides the ground on its far side.
-  const pad=26*res,projected=g.createImageData(width,height+2*pad);
-  const out=projected.data;
-  for(let row=0;row<height;row++){
-    const j=inward>0?row:height-1-row;
-    for(let i=0;i<width;i++){
-      const k=j*width+i,t=k*4,h=levels[k];
-      if(!data[t+3])continue;
-      const dx=(levels[j*width+Math.min(width-1,i+1)]-levels[j*width+Math.max(0,i-1)])*res*.5;
-      const dv=(levels[Math.min(height-1,j+1)*width+i]-levels[Math.max(0,j-1)*width+i])*res*.5;
-      const dy=d.v<5?-dv:dv,normal=Math.sqrt(1+dx*dx+dy*dy);
-      const light=((.52*dx+.39*dy+.76)/normal-.76)*65;
-      // Reflected timber tones show through the thin, damp perimeter.
-      const edge=1-ramp(h/9),texture=(data[t]*.30+data[t+1]*.59+data[t+2]*.11-212)*.72;
-      const shade=light+texture+Math.min(4,h*.1);
-      const at=j+pad-Math.round(inward*h*winterTilt*res);
-      const nextJ=clamp(j-inward,0,height-1),prevH=levels[nextJ*width+i];
-      const prev=nextJ+pad-Math.round(inward*prevH*winterTilt*res);
-      const span=Math.max(1,(at-prev)*inward);
-      for(let n=0;n<span;n++){
-        const target=4*((at-n*inward)*width+i);
-        out[target]=202+shade-edge*40;out[target+1]=209+shade-edge*47;
-        out[target+2]=211+shade-edge*54;out[target+3]=data[t+3];
-      }
-    }
-  }
-  const surface=winterCanvas(width,projected.height);
-  surface.getContext('2d').putImageData(projected,0,0);
-  return {canvas:surface,inset,margin:margin+pad/res,depth:projected.height/res,span,back};
+  g.putImageData(im,0,0);
+  return {canvas:c,inset,margin,depth:c.height/res,span,back};
 }
 function buriedOpening(g,r,d,ox,oy){
-  const s=d.floorSnow||(d.floorSnow=apartmentSnowFloor(d));
+  const s=d.floorSnow||(d.floorSnow=apartmentSnowFloor(r,d));
   g.save();g.translate(ox+d.u*T,oy+d.v*T);g.scale(1,d.v<5?-1:1);
   g.beginPath();g.rect(-s.inset,-s.margin,s.span,s.back+s.margin);g.clip();
   g.drawImage(s.canvas,-s.inset,-s.margin,s.span,s.depth);g.restore();
@@ -20011,6 +19991,42 @@ function supportDrift(g,snow,x,y,rx,ry,angle,seed){
   if(!snow)return;
   g.save();g.globalAlpha*=.25+.75*snow;snowDrift(g,x,y,rx,ry,angle,seed);g.restore();
 }
+// A windward lip crosses a grounded edge. The outer slope fades into the actual
+// terrain. Heights and grain are baked once; the contact stays in world space.
+const footingLips=new Map();
+function footingLip(g,x,y,width,rise,angle,seed,snow){
+  if(!snow)return;
+  const variant=Math.abs(Math.round(seed))%24;
+  let c=footingLips.get(variant);
+  if(!c){
+    c=winterCanvas(96,40);const b=c.getContext('2d');
+    b.save();b.translate(-variant*37,-variant*11);
+    winterPaving(b,'powder',variant*37,variant*11,96,40);b.restore();
+    const pix=b.getImageData(0,0,96,40),data=pix.data;
+    for(let i=0;i<96;i++){
+      const u=(i+.5)/96,envelope=Math.pow(Math.sin(Math.PI*u),.65);
+      const noise=vnoise(i+variant*31,variant*7,17);
+      const crest=19-envelope*(6+8*noise+2*Math.sin(u*6+variant));
+      for(let j=0;j<40;j++){
+        const k=4*(j*96+i),back=j-crest,outer=(j-18)/20;
+        const alpha=clamp(back/3.2,0,1)*clamp(1-outer,0,1)*envelope;
+        const shade=.91+.06*Math.exp(-((back-2)**2)/20)-.08*Math.exp(-((back-9)**2)/38);
+        for(let ch=0;ch<3;ch++)data[k+ch]*=shade;
+        data[k+3]=255*alpha;
+      }
+    }
+    b.putImageData(pix,0,0);footingLips.set(variant,c);
+  }
+  g.save();g.translate(x,y);g.rotate(angle);g.globalAlpha*=.58+.42*snow;
+  g.drawImage(c,-width/2,-rise,width,2*rise);g.restore();
+}
+function stairFootSnow(g,x,y,width,angle,seed,snow){
+  // Leave the trodden centre clear. The two stringers arrest different drifts.
+  g.save();g.translate(x,y);g.rotate(angle);
+  footingLip(g,-width*.36,0,width*.56,5.6,-.06,seed,snow);
+  footingLip(g,width*.43,.5,width*.31,3.8,.09,seed+7,snow);
+  g.restore();
+}
 function recordHumanFoot(e,x,y,angle,side=1){
   if(e===P && (S.flags.onLookout || S.flags.stationDeck))return;
   const room=winterFloor(x,y);
@@ -21193,6 +21209,7 @@ function residenceWall(h,side){
     }
 
   }
+  for(const bank of h.sillBanks[side])paintSillBank(g,bank,true,base);
   return canvas;
 }
 // Draw into the cached skin before ridges, holes, pipes and fresh snow.
@@ -21424,7 +21441,8 @@ function indexSettlementSnow(){
   }
   for(const h of HOUSES){
     const ox=h.x*T,oy=h.y*T,room=winterFloor(ox+T/2,oy+T/2);
-    if(room && roomWallMaterial(room)==='timber')h.sillBanks=[[],[],[],[]];
+    const timber=room && roomWallMaterial(room)==='timber';
+    h.sillBanks=[[],[],[],[]];
     for(const e of h.entrances||[]){
       if(e.breach)continue;
       const a=Math.atan2(e.ny,e.nx),width=clamp(e.width,24,110);
@@ -21437,27 +21455,28 @@ function indexSettlementSnow(){
     for(const [nx,ny] of [[1,0],[0,1],[-1,0],[0,-1]]){
       if(h===stationHouse && ny<0)continue;
       const len=(nx?h.h:h.w)*T;
-      if(h.sillBanks){
-        const side=nx>0?1:nx<0?3:ny>0?2:0,rand=mulberry32(h.x*313+h.y*127+side*977);
-        for(let left=2+rand()*12;left<len-17;){
-          const width=Math.min(24+rand()*62,len-left-2),u=left+width/2;
-          const x=ox+(nx?(nx>0?h.w*T:0):u),y=oy+(ny?(ny>0?h.h*T:0):u);
-          const snow=supportSnow(x+nx*4,y+ny*4);
-          const clear=(h.entrances||[]).every(e=>e.nx!==nx || e.ny!==ny ||
-            Math.abs((nx?e.y:e.x)-u)>e.width/2+width/2+6);
-          const rise=(4.5+rand()*7.8)*(.65+.35*snow);
-          if(clear && snow){
-            const bank={x,y,u,width,rise,side,v:Math.floor(rand()*32)};
-            h.sillBanks[side].push(bank);mark({x,y,bank},width/2+16);
+      const side=nx>0?1:nx<0?3:ny>0?2:0,rand=mulberry32(h.x*313+h.y*127+side*977);
+      for(let left=2+rand()*12;left<len-17;){
+        const width=Math.min(24+rand()*62,len-left-2),u=left+width/2;
+        const x=ox+(nx?(nx>0?h.w*T:0):u),y=oy+(ny?(ny>0?h.h*T:0):u);
+        const snow=supportSnow(x+nx*4,y+ny*4);
+        const clear=(h.entrances||[]).every(e=>e.nx!==nx || e.ny!==ny ||
+          Math.abs((nx?e.y:e.x)-u)>e.width/2+width/2+6);
+        const rise=(4.5+rand()*7.8)*(.65+.35*snow)*(timber?1:.86);
+        if(clear && snow){
+          // A stretch beside the parade slab can straddle two materials.
+          // Shorten that end before projecting the same bank onto the plinth.
+          let lo=-width/2,hi=width/2;
+          const snowyAt=offset=>supportSnow(x+nx*4+(ny?offset:0),y+ny*4+(nx?offset:0));
+          while(lo<0 && !snowyAt(lo))lo+=2;
+          while(hi>0 && !snowyAt(hi))hi-=2;
+          if(hi-lo>10){
+            const shift=(hi+lo)/2;
+            const bank={x:x+(ny?shift:0),y:y+(nx?shift:0),u:u+shift,width:hi-lo,rise,side,v:Math.floor(rand()*32)};
+            h.sillBanks[side].push(bank);mark({x:bank.x,y:bank.y,bank},bank.width/2+16);
           }
-          left+=width+5+rand()*32;
         }
-        continue;
-      }
-      for(let at=19;at<len-12;at+=33){
-        const v=Math.floor(hash2(h.x+at+nx,h.y+ny)*8);
-        if((v<3) || (h.entrances||[]).some(e=>e.nx===nx && e.ny===ny && Math.abs((nx?e.y:e.x)-at)<e.width/2+30))continue;
-        berm(ox+(nx?(nx>0?h.w*T+3:-3):at),oy+(ny?(ny>0?h.h*T+3:-3):at),nx?Math.PI/2:0,v);
+        left+=width+5+rand()*32;
       }
     }
   }
@@ -21494,14 +21513,14 @@ function wornPorch(width,seed){
 }
 // One cross-section meets both materials at the same line in world coordinates.
 // The top feathers into the boards, while the shallow outer slope returns to the yard.
-function timberBankProfile(bank,u){
+function sillBankProfile(bank,u){
   const tip=Math.max(0,1-u*u),seed=bank.v;
   const grain=vnoise(bank.u+u*bank.width,seed,5);
   return tip*(.47+.32*Math.sin(3.2*u+seed)+.50*grain);
 }
-function paintSillBank(g,bank,wall){
+function paintSillBank(g,bank,wall,baseline=88){
   g.save();
-  if(wall)g.translate(bank.u,88);
+  if(wall)g.translate(bank.u,baseline);
   else{
     g.translate(bank.x,bank.y);
     if(bank.side%2)g.transform(0,1,bank.side===1?1:-1,0,0,0);
@@ -21511,7 +21530,7 @@ function paintSillBank(g,bank,wall){
   g.beginPath();g.moveTo(-span,0);
   for(let i=0;i<=Math.ceil(bank.width);i++){
     const u=i/Math.ceil(bank.width)*2-1;
-    g.lineTo(u*span,reach*timberBankProfile(bank,u));
+    g.lineTo(u*span,reach*sillBankProfile(bank,u));
   }
   g.lineTo(span,0);g.closePath();g.clip();
   const top=Math.min(reach*1.3,0)-1,height=Math.abs(reach)*1.3+2;
@@ -22220,20 +22239,10 @@ function paintWinterCrate(g,p,mapView){
   drawCaseLid(g,o,x+dx,y+dy,w,h);
   if(!wet && !winterFloor(p.x,p.y))settledSnow(g,x+dx+1,y+dy+1,w-2,h-2,seed);
   if(snowy){
-    // A low bank crosses the foot of the windward plank and tails off along one corner.
-    g.save();g.globalAlpha*=.27+.73*snowy;
-    const drift=hash2(o.x+7,o.y+53);
-    snowDrift(g,x+w*.13,y+h*.97,Math.ceil(w*(.42+.15*drift)),3,-.13,seed);
-    snowDrift(g,x+.5,y+h*.65,Math.ceil(h*(.24+.14*drift)),2.8,1.49,seed+7);
-    // Finish the timber/snow seam in the same grain as the surrounding powder.
-    const length=w*(.45+.4*drift),rim=y+h;
-    g.save();g.beginPath();g.moveTo(x-1,rim+.8);
-    for(let i=0;i<=8;i++){
-      const f=i/8,depth=(1-f)*(.9+3.1*vnoise(seed+i*3,seed,3));
-      g.lineTo(x+length*f,rim-depth);
-    }
-    g.lineTo(x+length,rim+.6);g.closePath();g.clip();
-    g.globalAlpha*=.86;winterPaving(g,'powder',x-1,rim-5,length+2,7);g.restore();g.restore();
+    const wind=hash2(o.x+7,o.y+53),left=wind<.6;
+    const corner=left?x:x+w;
+    footingLip(g,x+w*(left?.36:.64),y+h,w*(.91+.14*wind),5+2.7*snowy,0,seed,snowy);
+    footingLip(g,corner,y+h*.68,h*.80,3.6,left?Math.PI/2:-Math.PI/2,seed+7,snowy);
   }
   if(wet){
     // Dark soaked wood meets the existing water surface along the foot of the case.
@@ -22673,7 +22682,7 @@ function fishingRoof(h){
 // opposite side of the footpath from the approach to the netmaker's door.
 const shoreWorkProfiles={
   dryingNet:{rise:58,front:2,feet:[[.065,.97,4],[.935,.97,4]]},
-  trestleHull:{rise:26,front:8,feet:[[.20,.95,4],[.76,.95,4]]},
+  trestleHull:{rise:26,front:8,feet:[[.12,52/54,2.7],[.31,51/54,2.7],[.66,52/54,2.7],[.85,51/54,2.7]]},
   oarAwning:{rise:42,front:2,feet:[[.12,.96,4],[.86,.96,4]]}
 };
 function makeShoreWorkyards(){
@@ -23255,6 +23264,8 @@ function drawWinterBridge(g,mapView=false){
     g.restore();
   }
   if(!mapView && perspective)drawBridgeTreads(g);
+  stairFootSnow(g,b.x,b.north,b.width,Math.PI,97,supportSnow(b.x,b.north-1));
+  stairFootSnow(g,b.x,b.south,b.width,0,53,supportSnow(b.x,b.south+1));
 }
 // Paint each horizontal tread at its own elevation. The platform-side
 // risers face the camera; those on the far flight are hidden by the nosings.
@@ -23858,7 +23869,7 @@ function paintGarrisonTower(g,mapView){
   }
   for(const a of [-29,29])for(const b of [-28,28]){
     deck(a-5,b-5,0,10,10,district.images.stovePlate);
-    supportDrift(g,supportSnow(x+a,y+b),a-1,b+3,9,3,-.14,Math.round(a*3+b+411));
+    footingLip(g,a-1,b+4.6,13,5.5,-.09,a*3+b+411,supportSnow(x+a,y+b));
     steel([a,b,0],[a,b,rise+43],4);
     steel([a,b,3],[-a,b,rise-3],2);steel([a,b,3],[a,-b,rise-3],2);
   }
@@ -23870,7 +23881,7 @@ function paintGarrisonTower(g,mapView){
     // Outside column and knee brace support the turn, inside beam ties it to the frame.
     const outerX=u+Math.sign(u)*10,outerY=v+Math.sign(v)*10;
     deck(outerX-4,outerY-4,0,8,8,district.images.stovePlate);
-    supportDrift(g,supportSnow(x+outerX,y+outerY),outerX-1,outerY+3,8,3,-.14,Math.round(outerX+outerY*3+77));
+    footingLip(g,outerX-1,outerY+3.7,10,4.6,-.14,outerX+outerY*3+77,supportSnow(x+outerX,y+outerY));
     steel([outerX,outerY,0],[outerX,outerY,z-2],3.8);
     steel([outerX,outerY,z-16],[u-Math.sign(u)*9,outerY,z-3],2.5);
     const anchorX=Math.sign(u)*29,anchorY=Math.sign(v)*28;
@@ -23897,6 +23908,7 @@ function paintGarrisonTower(g,mapView){
       }
     }
     // Top turn and its approach to the cabin are one platform, flush with the floor.
+    if(i===1)stairFootSnow(g,a,b,24,0,173,supportSnow(x+a,y+b+1));
     if(i!==3)landing(u-12,v-12,u+12,v+12,z);
     if(i!==3)rail(u-12,v+Math.sign(v)*12,u+12,v+Math.sign(v)*12,z);
     rail(u+Math.sign(u)*12,v-12,u+Math.sign(u)*12,v+12,z);
@@ -24245,8 +24257,7 @@ function pipePier(g,x,y,mapView){
   const [sx,sy]=raisedOffset(x,y,13,mapView);
   g.save();g.translate(x,y);
   if(SHADOWS){
-    shoreEllipse(g,2,3.4,9.4,4.1,'#47515a39',.12);
-    shoreEllipse(g,.7,2.4,6.9,4.3,'#454c5059',0);
+    propContactShadow(g,-6,-5.4,12,10.8);
   }
   // Cast both faces from the same footprint up to the pipe bearing.
   const side=sx>0?-6:6;
@@ -24256,15 +24267,16 @@ function pipePier(g,x,y,mapView){
     g.fillStyle=tint;g.fill();g.restore();
   }
   artFill(g,'floor_concrete',sx-6,sy-5.4,12,10.8);
-  supportDrift(g,supportSnow(x,y+5),-2,5.1,5,1.7,-.14,11);
+  const variation=hash2(Math.round(x),Math.round(y));
+  footingLip(g,variation*4-2,5.1,12+4*variation,4.2+variation*2,-.12,variation*97,supportSnow(x,y+5));
   g.restore();
 }
 function pumpYardGround(g){
   const x=pumpTower.x,y=pumpTower.y;
   for(const [dx,dy] of towerFeet){
-    shoreEllipse(g,x+dx,y+dy,10,7,'#5f696c70');
+    propContactShadow(g,x+dx-5.5,y+dy-5.5,11,11);
     artFill(g,'wall_concrete',x+dx-5.5,y+dy-5.5,11,11);
-    supportDrift(g,supportSnow(x+dx,y+dy),x+dx-3,y+dy+4,9,3,-.16,21+dx+dy);
+    footingLip(g,x+dx-1,y+dy+5.1,13,4.9,-.12,21+dx+dy,supportSnow(x+dx,y+dy));
   }
   snowDrift(g,pumpRoom.x*T+34,(pumpRoom.y+pumpRoom.h)*T,36,9,-.21,614);
 }
@@ -24482,6 +24494,7 @@ function paintLookout(g,mapView,front=false){
       flightSnow(g,rear[0],rear[1],2*d,stepDepth,73,1-i/t.steps,1-(i-1)/t.steps);
     }
     for(const x of [-d,d])rail(x,end,x,h,0,height,4);
+    stairFootSnow(g,0,end,t.width,0,73,supportSnow(t.x,t.y+end+1));
   }else{
     for(const side of [-1,1]){
       rail(side*h,h,side*h,h,height,height+24,4);
