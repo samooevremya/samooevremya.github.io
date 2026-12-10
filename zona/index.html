@@ -10389,16 +10389,17 @@ function seekStormShelter(e,dt){
 }
 const frontExposureLimit=2;
 function stormStrength(s){
-  if(!s||s.stage==='calm')return s?.release||0;
+  if(!s||s.stage==='calm')return groundEase(s?.release||0);
   if(s.stage==='front')return 1;
   const start=s.start??s.until-60;
-  return .12+.72*clamp((S.min-start)/Math.max(1,s.until-start),0,1);
+  // Позёмка к удару фронта набирает полную силу, без скачка.
+  return .12*groundEase((S.min-start)/15)+.88*groundEase((S.min-start)/Math.max(1,s.until-start));
 }
-// После фронта снег ещё идёт и редеет около полутора минут, а не обрывается.
+// После фронта снег ещё идёт и редеет три минуты, а не обрывается.
 function stormAfterSnow(s=S.flags.blizzard){
   if(!s || s.stage!=='calm' || s.endedAt==null || S.min<s.endedAt)return 0;
-  const k=clamp(1-(S.min-s.endedAt)/100,0,1);
-  return k*k*(3-2*k);
+  // Хлопья проступают сквозь стихающую позёмку за 15 с.
+  return groundEase((S.min-s.endedAt)/15)*groundEase(1-(S.min-s.endedAt)/180);
 }
 function winterStormTick(dt){
   const f=S.flags,s=f.blizzard||={stage:'calm',until:S.min+ri(540,1080),dir:0,cover:0};
@@ -10415,8 +10416,8 @@ function winterStormTick(dt){
     for(const e of ents){delete e.stormPlan;delete e.refugeRetry;delete e.blockedRefuge;}
   }
   const shelter=winterShelter(P),outside=!shelter;
-  // Позёмка стихает за 40 с.
-  if(s.stage==='calm')s.release=Math.max(0,(s.release||0)-dt/40);
+  // Позёмка стихает за полторы минуты.
+  if(s.stage==='calm')s.release=Math.max(0,(s.release||0)-dt/90);
   if(s.stage==='front'){
     // Residents keep the existing front rules. The player has a short uninterrupted exposure window.
     for(const e of ents)if(e!==P&&e.alive&&!e.wildId&&!winterShelter(e))kill(e,'blizzard');
@@ -10425,7 +10426,7 @@ function winterStormTick(dt){
   }else s.exposure=0;
   const target=outside&&s.stage!=='calm'?(s.stage==='front'?1:.09+.64*stormStrength(s)):0;
   const delta=target-s.cover;
-  const speed=delta>0?(s.stage==='front'?2.5:.052):winterRoomWarm(shelter)?1/12:1/40;
+  const speed=delta>0?(s.stage==='front'?1.2:.052):winterRoomWarm(shelter)?1/12:1/40;
   s.cover+=Math.sign(delta)*Math.min(Math.abs(delta),speed*dt);
 }
 function winterWindMove(mx,my){
@@ -11754,8 +11755,8 @@ function mixWinterSoundscape(dt,room){
 // Game minutes run at one per second of active play. Both reservoirs are saved in flags.
 function tickFreshSnow(dt){
   const f=S.flags, layer=f.freshSnow||={open:0,bank:0};
-  const s=f.blizzard, snow=snowfallAt(S.min-dt/2);
-  let rate=snow?1/snow.fill:0;
+  const s=f.blizzard;
+  let rate=snowfallFill(S.min-dt/2);
   if(s?.stage==='front')rate=Math.max(rate,1/24);
   if(s?.stage==='warning')rate=Math.max(rate,stormStrength(s)/70);
   tickFireThaws(dt,rate);
@@ -12792,7 +12793,10 @@ const skyTypes={
   partly:{label:'Малооблачно',cover:.45},
   overcast:{label:'Облачно',cover:.9}
 };
-const skyBlock=180;
+// Облачность держится пять часов (пять минут игры), вторая половина срока — плавный
+// переход к следующей. Перед снегопадом небо затягивает за час с лишним, после него
+// тучи расходятся полтора часа: облачность не меняется за секунды.
+const skyBlock=300,snowCloudsGather=70,snowCloudsClear=90;
 function skyBlockCover(block,seed){
   const roll=hash2(block+seed,211);
   return roll<.45?skyTypes.clear.cover:roll<.78?skyTypes.partly.cover:skyTypes.overcast.cover;
@@ -12802,19 +12806,18 @@ function skyCover(t=S.min){
   let cover;
   if(o && t<o.until)cover=skyTypes[o.mode]?skyTypes[o.mode].cover:snowfallTypes[o.mode]?1:0;
   else{
-    // Погода держится часа три, последний час плавно переходит в следующую.
-    const seed=f.snowSeed||1,pos=t/skyBlock,block=Math.floor(pos),k=clamp((pos-block-.65)/.35,0,1);
-    cover=lerp(skyBlockCover(block,seed),skyBlockCover(block+1,seed),k*k*(3-2*k));
-    for(let n=Math.floor(t/320)-1;n<=Math.floor(t/320)+1;n++){
-      const ev=snowWindow(n);
-      cover=Math.max(cover,clamp((t-ev.start+40)/30,0,1)*clamp((ev.start+ev.length+40-t)/40,0,1));
+    const seed=f.snowSeed||1,pos=t/skyBlock,block=Math.floor(pos);
+    cover=lerp(skyBlockCover(block,seed),skyBlockCover(block+1,seed),groundEase((pos-block-.5)/.5));
+    for(let n=Math.floor(t/snowBlock)-1;n<=Math.floor(t/snowBlock)+1;n++){
+      const ev=snowWindow(n),end=ev.start+ev.length;
+      cover=Math.max(cover,groundEase((t-ev.start+snowCloudsGather)/snowCloudsGather)*groundEase((end+snowCloudsClear-t)/snowCloudsClear));
     }
   }
-  // Перед метелью небо затягивает минуту, после фронта оно расходится две.
+  // Перед метелью небо затягивает минуту, после фронта оно расходится почти четыре.
   const s=f.blizzard,stage=s?.stage;
-  if(stage==='warning'){const m=t-(s.start??t),k=clamp(m/40,0,1);cover=Math.max(cover,.85*k*k*(3-2*k)+.15*clamp((m-40)/20,0,1));}
+  if(stage==='warning'){const m=t-(s.start??t);cover=Math.max(cover,.85*groundEase(m/40)+.15*clamp((m-40)/20,0,1));}
   else if(stage==='front')cover=1;
-  else if(s?.endedAt!=null && t>=s.endedAt){const k=clamp((t-s.endedAt)/120,0,1);cover=Math.max(cover,1-k*k*(3-2*k));}
+  else if(s?.endedAt!=null && t>=s.endedAt)cover=Math.max(cover,1-groundEase((t-s.endedAt)/220));
   return cover;
 }
 let skyNowAt=null,skyNowCover=0;
@@ -12822,22 +12825,32 @@ function skyNow(){
   if(skyNowAt!==S.min){skyNowAt=S.min;skyNowCover=skyCover(S.min);}
   return skyNowCover;
 }
-// Облака плывут по ветру. Доля неба в облаках задаёт порог по шуму облаков.
+// Облака плывут медленно и ровно, 6 пикселей мира в секунду: край тени проходит по
+// герою за 10–20 секунд. Скорость не берётся из текущего ветра: смещение «время ×
+// ветер» дёргало облака на сотни пикселей в секунду, когда менялся ветер.
 function cloudDrift(){
-  const k=environmentTime*(8+10*WX.wind);
+  const k=environmentTime*6;
   return [k*.93,k*.36];
 }
-function skyThreshold(cover){return .79-.56*cover;}
-// 1 — точка на солнце, 0 — в тени облака. Сплошная облачность закрывает солнце
-// везде одинаково: пятен солнца в пасмурный день нет.
+// Четыре слоя шума под разными углами: крупные облака без прямых углов, край
+// рваный, из мелких клочьев. Порог подобран так, что доля тени при той же
+// облачности прежняя.
+const cloudLayers=[[900,.5,.3,0],[430,.27,1.1,311],[200,.15,2,737],[90,.08,2.7,173]].map(([size,weight,a,shift])=>({size,weight,c:Math.cos(a),s:Math.sin(a),shift}));
+function cloudDensity(x,y){
+  let n=0;
+  for(const l of cloudLayers)n+=l.weight*vnoise(x*l.c-y*l.s+l.shift,(x*l.s+y*l.c)*1.25+l.shift,l.size);
+  return n;
+}
+function skyThreshold(cover){return .74-.46*cover;}
+// 1 — точка на солнце, 0 — в тени облака. Край облака широкий и мягкий, к середине
+// облака тень гуще. Сплошная облачность закрывает солнце везде одинаково.
 function cloudSun(x,y){
   const cover=skyNow();
   if(cover<.03)return 1;
   if(cover>.88)return 0;
-  const [dx,dy]=cloudDrift(),u=x-dx,v=y-dy;
-  const n=.62*vnoise(u,v*1.4,700)+.38*vnoise(u*1.3+917,v,260),th=skyThreshold(cover);
-  const k=clamp((th+.05-n)/.1,0,1);
-  return k*k*(3-2*k)*clamp((.88-cover)/.1,0,1);
+  const [dx,dy]=cloudDrift(),n=cloudDensity(x-dx,y-dy)-skyThreshold(cover);
+  const shade=.72*groundEase((n+.06)/.13)+.28*groundEase((n-.05)/.12);
+  return (1-shade)*clamp((.88-cover)/.1,0,1);
 }
 // Рассеянный свет пасмурного дня оставляет от предметов еле заметную тень.
 function shadowFloor(cover=skyNow()){return cover>.97?.07:.15;}
@@ -19152,8 +19165,8 @@ function glintDepth(x,y){
 }
 function snowSunlight(){
   const stage=S.flags.blizzard?.stage;
-  if(stage && stage!=='calm' || snowfallAt(S.min))return 0;
-  return clamp(1-darkness()/.5,0,1);
+  if(stage && stage!=='calm')return 0;
+  return clamp(1-darkness()/.5,0,1)*(1-snowfallStrength(S.min));
 }
 function drawSnowGlints(g,vx,vy,vw,vh){
   const sun=snowSunlight();if(!sun || skyNow()>.97)return;
@@ -19620,8 +19633,8 @@ function catchBranchSnow(x,y,load){
   coat.snow[1]=Math.min(1,coat.snow[1]+load*share*.68);
 }
 function tickCoatSnow(dt,room,warm,nearFire,runDistance=0){
-  const front=S.flags.blizzard,snow=snowfallAt(S.min),wind=front && front.stage!=='calm'?stormStrength(front):0;
-  let rate=Math.max(snow?1/snow.fill:0,wind*.15);
+  const front=S.flags.blizzard,wind=front && front.stage!=='calm'?stormStrength(front):0;
+  let rate=Math.max(snowfallFill(S.min),wind*.15);
   if(rate && coatUnderRoof(room))rate=0;
   const state=wornSnow(rate>0);
   if(!state)return;
@@ -19916,31 +19929,52 @@ const snowfallTypes={
   snowHeavy:{label:'Сильный снегопад',drift:.57,burial:12,fill:45}
 };
 // A seeded weather calendar works across sleep and saves, even after several elapsed days.
+// Раз в восемь часов (восемь минут игры) один снегопад на два-три часа. Первые и
+// последние 40 минут хлопья редкие и густеют плавно. Снега за сутки выпадает столько же,
+// сколько при прежних коротких снегопадах (раз в 320 минут по 25–67 минут в полную силу):
+// интенсивность умножена на snowfallShare.
+const snowBlock=480,snowRamp=40;
+const snowfallShare=(snowBlock/320)*46/(150-snowRamp);
 function snowWindow(block){
   const seed=S.flags.snowSeed||1;
-  const start=block*320+37+hash2(block+seed,87)*180;
+  const length=120+hash2(block+seed,91)*60;
+  const start=block*snowBlock+40+hash2(block+seed,87)*(snowBlock-80-length);
   const roll=hash2(block+seed,103);
   const kind=roll<.45?'snowLight':roll<.85?'snow':'snowHeavy';
-  return {start,length:25+hash2(block+seed,91)*42,kind};
+  return {start,length,kind};
+}
+// Сколько снега выпало с начала снегопада, в минутах полной силы.
+function snowFallen(event,t){
+  const u=clamp(t-event.start,0,event.length),L=event.length,F=x=>x*x*x-x*x*x*x/2;
+  if(u<=snowRamp)return snowRamp*F(u/snowRamp);
+  if(u<=L-snowRamp)return snowRamp/2+u-snowRamp;
+  return L-snowRamp-snowRamp*F((L-u)/snowRamp);
 }
 function snowDepth(t){
-  const block=Math.floor(t/320),storm=snowWindow(block);
-  return block+clamp((t-storm.start)/storm.length,0,1);
+  const block=Math.floor(t/snowBlock),storm=snowWindow(block);
+  return (block+snowFallen(storm,t)/(storm.length-snowRamp))*snowBlock/320;
 }
 function snowfallAt(t){
   const override=S.flags.testWeather;
   if(override && t<override.until)return snowfallTypes[override.mode]||null;
-  const event=snowWindow(Math.floor(t/320));
+  const event=snowWindow(Math.floor(t/snowBlock));
   return t>=event.start && t<event.start+event.length?snowfallTypes[event.kind]:null;
 }
 // Снегопад начинается с редких хлопьев, густеет и так же редеет к концу.
 function snowfallStrength(t){
   const override=S.flags.testWeather;
   if(override && t<override.until)return snowfallTypes[override.mode]?1:0;
-  const event=snowWindow(Math.floor(t/320)),end=event.start+event.length;
+  const event=snowWindow(Math.floor(t/snowBlock)),end=event.start+event.length;
   if(t<event.start || t>=end)return 0;
-  const k=clamp(Math.min((t-event.start)/(event.length*.3),(end-t)/(event.length*.35)),0,1);
-  return .12+.88*k*k*(3-2*k);
+  return groundEase(Math.min(t-event.start,end-t)/snowRamp);
+}
+// Сколько снега ложится в минуту: доля от полного заноса (fill — за сколько минут
+// полной силы снегопад заносит открытое место).
+function snowfallFill(t){
+  const snow=snowfallAt(t);if(!snow)return 0;
+  const override=S.flags.testWeather;
+  if(override && t<override.until)return 1/snow.fill;
+  return snowfallShare*snowfallStrength(t)/snow.fill;
 }
 function traceAlpha(t){return clamp(1-(snowDepth(S.min)-snowDepth(t))*2.15,0,1);}
 // Only falling snow adds cover. A footprint stores the cover at the time of contact.
@@ -19951,10 +19985,10 @@ function weatherSnowTracks(dt){
   const forced=snowfallTypes[override?.mode];
   let buried=forced?(resume-from)/forced.burial:0;
   if(resume<S.min){
-    for(let block=Math.floor(resume/320);block<=Math.floor(S.min/320);block++){
+    for(let block=Math.floor(resume/snowBlock);block<=Math.floor(S.min/snowBlock);block++){
       const event=snowWindow(block);
-      const overlap=Math.min(S.min,event.start+event.length)-Math.max(resume,event.start);
-      if(overlap>0)buried+=overlap/snowfallTypes[event.kind].burial;
+      const fallen=snowFallen(event,S.min)-snowFallen(event,resume);
+      if(fallen>0)buried+=snowfallShare*fallen/snowfallTypes[event.kind].burial;
     }
   }
   if(stage==='front')buried=Math.max(buried,dt/6);
@@ -20222,6 +20256,8 @@ function snowfallNow(){
   if(s?.stage==='front' || !snow && !after)return null;
   let strength=snow?Math.max(snowfallStrength(S.min),after):after;
   if(s?.stage==='warning')strength*=1-clamp((S.min-(s.start??S.min))/15,0,1);
+  // Сразу после фронта и обычный снегопад проступает сквозь позёмку за 15 с.
+  if(s?.stage==='calm' && s.endedAt!=null && S.min>=s.endedAt)strength*=groundEase((S.min-s.endedAt)/15);
   return strength>0?{kind:snow?snowfallKind(snow):'snow',strength}:null;
 }
 function snowScreen(){
@@ -23939,11 +23975,12 @@ function drawBreachStructure(g,house,k){
   g.drawImage(frame,0,0);g.restore();
 }
 function driftingBaseSnow(g,r){
-  if(!snowfallAt(S.min) && S.flags.blizzard?.stage!=='front')return;
+  const fall=S.flags.blizzard?.stage==='front'?1:snowfallStrength(S.min);
+  if(fall<.02)return;
   const w=r.w*T,h=r.h*T;
   r.breach ||= baseBreach(r,w,h);
   g.save();g.translate(r.x*T,r.y*T);g.clip(r.breach);
-  for(let i=0;i<64;i++){
+  for(let i=0;i<Math.round(64*fall);i++){
     const x=(i*137+WX.time*25)%w,y=(i*97+WX.time*38)%h;
     beam(g,x,y,x+1.3,y+2,.95,'#e6eff1a3');
   }
@@ -28588,7 +28625,7 @@ function tickSharedMotion(dt){
   if(!sharedEnabled()){if(passes.length)passes=[];return;}
   tickHandoffs(dt);
   const near=ents.filter(e=>e.kind==='human' && e.alive && Math.abs(e.x-P.x)<630 && Math.abs(e.y-P.y)<630);
-  const snow=snowfallAt(S.min),rate=Math.max(snow?1/snow.fill:0,stormStrength(S.flags.blizzard)*.15);
+  const rate=Math.max(snowfallFill(S.min),stormStrength(S.flags.blizzard)*.15);
   const walkers=[];
   for(const e of near){
     const b=humanBeat(e),dx=e.x-b.x,dy=e.y-b.y,d=Math.hypot(dx,dy);
