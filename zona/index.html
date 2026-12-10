@@ -10256,11 +10256,23 @@ function winterShelter(e,room=winterFloor(e.x,e.y)){
   if(room.kind==='hangar'||(room.kind==='stores'&&e.x>(room.x+5)*T&&e.x<(room.x+9.5)*T&&e.y>(room.y+2)*T&&e.y<(room.y+5.5)*T))return null;
   return room;
 }
+// Где топят всегда: жилой корпус, казарма, дома с очагом, вокзал, штаб и торговая точка базы.
+const heldWarmRooms=new Map();
+function roomHeldWarm(room){
+  if(!room||room.abandoned)return false;
+  if(heldWarmRooms.has(room))return heldWarmRooms.get(room);
+  const stove=stoveIn(room);
+  const warm=stove?!!stove.permanent:
+    room.block==='living'||room===commandRoom||room===serviceHall||district.heaters.some(h=>winterFloor(h.x,h.y)===room);
+  heldWarmRooms.set(room,warm);
+  return warm;
+}
+// Комната отапливается сейчас: всегда топленая или с горящей печью.
 function winterRoomWarm(room){
   if(!room||room.abandoned)return false;
   const stove=stoveIn(room);
-  if(stove)return !!stoveBurning(stove);
-  return room.block==='living'||room.kind==='barracks'||district.heaters.some(h=>winterFloor(h.x,h.y)===room);
+  if(stove && !stove.permanent)return !!stoveBurning(stove);
+  return roomHeldWarm(room);
 }
 const windVectors=[[0,1,'севера'],[-1,0,'востока'],[0,-1,'юга'],[1,0,'запада']];
 // Use the movement graph itself: an entrance can have several usable landing tiles.
@@ -11998,12 +12010,27 @@ function drawCrownPowder(sprite,x,y,size){
 
 // Temperatures use Celsius. The world clock advances one game minute per real second.
 const thermalBalance={
-  dawn:4,day:8,dusk:18,night:22,dayRange:[-38,-30],nightRange:[-50,-38],roomRange:[-2,5],
+  dawn:4,day:8,dusk:18,night:22,dayRange:[-38,-30],nightRange:[-50,-38],
+  // Где топят всегда, держат +16…+20 °C, в подъездах и коридорах +6…+10 °C.
+  roomRange:[16,20],hallRange:[6,10],
   // Medium difficulty, starter jacket: from full warmth to zero in 236 s at −30 °C and 216 s at −38 °C by day;
   // the night adds wind without sun: 177 s at −38 °C, 157 s at −50 °C. Dawn and dusk blend the two.
   // Герой ходит со скоростью 60 вместо прежних 118, поэтому тепла хватает на тот же путь, что и раньше.
   warningWindLoss:.25,maxChangePerHour:4,baseCold:-30,lossPerMinute:6000/236,extraLossPerDegree:(6000/216-6000/236)/8,nightLoss:1.22,
-  roomGainAtMin:.4,roomGainPerDegree:.05,fireGain:1.5,fireRadius:90,
+  // В тихом воздухе помещения тёплая одежда держит тепло около +5 °C. Ниже −5 °C тепло уходит,
+  // как на улице, но вдвое медленнее; выше +14 °C оно прибывает, как раньше в топленом доме.
+  indoorCold:-5,indoorNeutral:5,indoorComfort:14,roomGainAtMin:.4,roomGainPerDegree:.05,
+  fireGain:1.5,fireRadius:90,stoveRadius:56,
+  // Иней на руке нагревает излучение костра или печи: у огня он показывает теплее воздуха.
+  fireGlow:25,stoveGlow:20,stoveGlowRadius:80,breathVisibleBelow:7,
+  // Нетопленый дом теплее улицы на 3–6 °C и отстаёт от неё на часы. Печь от охапки дров греет 8 ч,
+  // изба прогревается выше нуля примерно за час и до +15 °C за 2,5 ч; прогоревшая печь
+  // отдаёт тепло ещё часы, изба остывает до нуля за 4 ч.
+  coldHouseOffset:6,ruinOffset:3,coldHouseLag:240,ruinLag:150,stoveBurnMinutes:480,stoveWarmLag:60,stoveCoolMinutes:240,
+  stoveRoom:18,stoveOutsideShare:.15,
+  // Спящий греет себя слабее, чем на ногах: в холодной комнате во сне тепло уходит втрое быстрее,
+  // и из полного запаса герой просыпается от холода часа через два.
+  bedColdLoss:3,
   shelteredColdLoss:.5,frozenDamagePerSecond:2, waterLossMultiplier:2, frostStarts:40,maxFrostArea:1/3
 };
 function daylightAt(minute){
@@ -12013,15 +12040,21 @@ function daylightAt(minute){
   if(hour>=b.dusk&&hour<b.night)return (b.night-hour)/(b.night-b.dusk);
   return 0;
 }
-function thermalRange(minute,inside){
+// kind: 'street', 'room' (жильё, где топят всегда) или 'hall' (подъезд и коридор при нём).
+function thermalKind(key){
+  if(key==='street')return 'street';
+  return /\/(hall|stairs)$/.test(key)?'hall':'room';
+}
+function thermalRange(minute,kind){
   const b=thermalBalance;
-  if(inside)return b.roomRange;
+  if(kind==='room')return b.roomRange;
+  if(kind==='hall')return b.hallRange;
   const daylight=daylightAt(minute);
   return b.nightRange.map((value,i)=>lerp(value,b.dayRange[i],daylight));
 }
-function nextThermalHour(track,start,from,inside){
+function nextThermalHour(track,start,from,kind){
   const end=(Math.floor(start/60)+1)*60;
-  const [min,max]=thermalRange(end,inside);
+  const [min,max]=thermalRange(end,kind);
   const reach=thermalBalance.maxChangePerHour*(end-start)/60;
   const low=Math.ceil(10*Math.max(min,from-reach)-1e-8);
   const high=Math.floor(10*Math.min(max,from+reach)+1e-8);
@@ -12033,15 +12066,17 @@ function nextThermalHour(track,start,from,inside){
 }
 function thermalTrackAt(key,minute){
   const tracks=S.flags.temperatures||={};
-  const inside=key!=='street';
+  const kind=thermalKind(key);
   let track=tracks[key];
-  if(!track||minute<track.start){
-    const [min,max]=thermalRange(minute,inside);
+  // Комнатные записи старых сохранений шли в −2…+5 °C: такие начинаются заново в новых пределах.
+  if(!track||minute<track.start||kind!=='street'&&track.v!==2){
+    const [min,max]=thermalRange(minute,kind);
     track=tracks[key]={seed:ri(0,0x7fffffff)};
+    if(kind!=='street')track.v=2;
     const initial=ri(Math.ceil(min*10-1e-8),Math.floor(max*10+1e-8))/10;
-    nextThermalHour(track,minute,initial,inside);
+    nextThermalHour(track,minute,initial,kind);
   }
-  while(minute>=track.end)nextThermalHour(track,track.end,track.to,inside);
+  while(minute>=track.end)nextThermalHour(track,track.end,track.to,kind);
   return lerp(track.from,track.to,(minute-track.start)/(track.end-track.start));
 }
 function roomClimateKey(room,x,y){
@@ -12053,44 +12088,107 @@ function roomClimateKey(room,x,y){
   if(v>=4.45&&v<=6.55)return root+'/hall';
   return root+'/flat'+clamp(Math.floor((u-1)/5),0,2)+(v<4.45?'N':'S');
 }
-function ambientAt(room,x,y,heated=winterRoomWarm(room)){
-  const outside=thermalTrackAt('street',S.min);
-  return heated?thermalTrackAt(roomClimateKey(room,x,y),S.min):outside;
+// Воздух нетопленых домов и изб с печью меняется постепенно: каждая такая комната
+// идёт к своей равновесной температуре с запаздыванием в часы. Состояние в S.flags.roomAir.
+function roomAirKey(room){return room.x+','+room.y;}
+function roomAirTarget(room,outside,minute){
+  const b=thermalBalance,stove=stoveIn(room);
+  const cold=outside+(stove?b.coldHouseOffset:b.ruinOffset);
+  const until=stove&&S.flags[stove.flag];
+  const heat=!until?0:minute<until?1:Math.exp(-(minute-until)/b.stoveCoolMinutes);
+  const warm=b.stoveRoom+b.stoveOutsideShare*(outside+40);
+  return {cold,warm,heat,target:lerp(cold,warm,heat),lag:lerp(stove?b.coldHouseLag:b.ruinLag,b.stoveWarmLag,heat)};
 }
-function thermalRate(temp,heated,byFire,minute=S.min){
+// Новая игра или старое сохранение: воздух в комнате сразу равновесный.
+// Горящая печь к этому времени прогрела избу по той же кривой.
+function roomAirStart(room,outside,minute){
+  const b=thermalBalance,air=roomAirTarget(room,outside,minute),stove=stoveIn(room),until=stove&&S.flags[stove.flag];
+  if(until && minute<until)return air.warm+(air.cold-air.warm)*Math.exp(-Math.max(0,minute-(until-b.stoveBurnMinutes))/b.stoveWarmLag);
+  return air.target;
+}
+function roomAirRooms(){return district.levels.filter(r=>!roomHeldWarm(r));}
+function settleRoomAir(){
+  const air=S.flags.roomAir||={at:S.min,t:{}};
+  const outside=thermalTrackAt('street',S.min);
+  const span=S.min-air.at,steps=Math.ceil(Math.max(0,span)/5);
+  for(const room of roomAirRooms()){
+    const key=roomAirKey(room);
+    if(air.t[key]==null){air.t[key]=roomAirStart(room,outside,S.min);continue;}
+    for(let i=0;i<steps;i++){
+      const h=span/steps,{target,lag}=roomAirTarget(room,outside,air.at+h*(i+.5));
+      air.t[key]+=(target-air.t[key])*(1-Math.exp(-h/lag));
+    }
+  }
+  air.at=S.min;
+  return air;
+}
+function roomAirTemp(room){
+  const air=S.flags.roomAir,key=roomAirKey(room);
+  if(air?.t[key]!=null)return air.t[key];
+  return settleRoomAir().t[key];
+}
+// Температура воздуха в точке: на улице и под проломленной крышей — уличная,
+// в жилье, где топят всегда, — своя у квартиры, коридора или подъезда.
+function ambientAt(room,x,y){
+  if(!room || !winterShelter({x,y},room))return thermalTrackAt('street',S.min);
+  if(roomHeldWarm(room))return thermalTrackAt(roomClimateKey(room,x,y),S.min);
+  return roomAirTemp(room);
+}
+function thermalRate(temp,indoor,byFire,minute=S.min){
   const b=thermalBalance;
-  const rate=heated?b.roomGainAtMin+b.roomGainPerDegree*(temp-b.roomRange[0]):
-    -(b.lossPerMinute+b.extraLossPerDegree*(b.baseCold-temp))/60*lerp(b.nightLoss,1,daylightAt(minute))*rules().cold;
+  let rate=-(b.lossPerMinute+b.extraLossPerDegree*(b.baseCold-temp))/60*lerp(b.nightLoss,1,daylightAt(minute))*rules().cold;
+  if(indoor){
+    if(temp>=b.indoorComfort)rate=b.roomGainAtMin+b.roomGainPerDegree*(temp-b.indoorComfort);
+    else if(temp>=b.indoorNeutral)rate=b.roomGainAtMin*(temp-b.indoorNeutral)/(b.indoorComfort-b.indoorNeutral);
+    else rate*=clamp((b.indoorNeutral-temp)/(b.indoorNeutral-b.indoorCold),0,1);
+  }
   return byFire?Math.max(rate,b.fireGain):rate;
 }
+// Огонь рядом: костёр в радиусе 90 и горящая печь в радиусе 56 греют сразу, излучением.
+// Иней у руки нагревается от них и показывает теплее воздуха.
+function heatSources(e,room){
+  const b=thermalBalance;
+  let byFire=false,byStove=false,glow=0;
+  for(const f of WORLD_FIRES){
+    const distance=dE(e,f);
+    if(distance>=b.fireRadius || !fireLit(f) || winterFloor(f.x,f.y)!==room || !los(e.x,e.y,f.x,f.y))continue;
+    byFire=true;glow=Math.max(glow,b.fireGlow*(1-distance/b.fireRadius)**2);
+  }
+  const stove=stoveIn(room,e.x,e.y);
+  if(stoveBurning(stove) && los(e.x,e.y,stove.at.x,stove.at.y)){
+    const distance=dE(e,stove.at);
+    if(distance<b.stoveRadius)byStove=true;
+    if(distance<b.stoveGlowRadius)glow=Math.max(glow,b.stoveGlow*(1-distance/b.stoveGlowRadius)**2);
+  }
+  return {byFire,byStove,glow,stove};
+}
 function winterHeatTick(dt,room,runDistance=0){
-  const heated=winterRoomWarm(room);
-  const temp=ambientAt(room,P.x,P.y,heated);
-  const reading=ineiSensors.get(P)??temp;
-  ineiSensors.set(P,reading+clamp(temp-reading,-5*dt,5*dt));
-  tickColdBreath(dt,heated);
-  let byFire=false, reach=48;
+  settleRoomAir();
+  const air=ambientAt(room,P.x,P.y),indoor=!!(room && winterShelter(P,room));
+  const {byFire,byStove,glow,stove}=heatSources(P,room);
+  const reading=ineiSensors.get(P)??air+glow;
+  ineiSensors.set(P,reading+clamp(air+glow-reading,-5*dt,5*dt));
+  // Пар изо рта виден, пока воздух холоднее +7 °C.
+  tickColdBreath(dt,air>=thermalBalance.breathVisibleBelow);
+  let reach=48;
   P.handFireAngle=null;
   function faceHeatSource(at,distance){
     if(distance>=reach)return;
     const angle=Math.atan2(at.y-P.y,at.x-P.x);
     if(Math.cos(angle-P.ang)>.72){P.handFireAngle=angle;reach=distance;}
   }
-  for(const f of WORLD_FIRES){
+  if(byFire)for(const f of WORLD_FIRES){
     const distance=dE(P,f);
-    if(distance>=thermalBalance.fireRadius || !fireLit(f) || winterFloor(f.x,f.y)!==room || !los(P.x,P.y,f.x,f.y))continue;
-    byFire=true;
-    faceHeatSource(f,distance);
+    if(distance<thermalBalance.fireRadius && fireLit(f) && winterFloor(f.x,f.y)===room && los(P.x,P.y,f.x,f.y))faceHeatSource(f,distance);
   }
-  const stove=stoveIn(room);
   if(stoveBurning(stove) && dE(P,stove.at)<reach && los(P.x,P.y,stove.at.x,stove.at.y))
     faceHeatSource(stove.at,dE(P,stove.at));
   tickCoatBrush(dt,room);
-  tickCoatSnow(dt,room,heated,byFire || (stoveBurning(stove) && dE(P,stove.at)<48 && los(P.x,P.y,stove.at.x,stove.at.y)),runDistance);
-  let rate=thermalRate(temp,heated,byFire);
+  tickCoatSnow(dt,room,air>0,byFire || byStove,runDistance);
+  let rate=thermalRate(air,indoor,byFire || byStove);
   if(rate<0){
     rate*=coatColdLoss();
-    if(room && winterShelter(P,room))rate*=thermalBalance.shelteredColdLoss;
+    if(indoor)rate*=thermalBalance.shelteredColdLoss;
     if(!room && !S.flags.onLookout && !S.flags.stationDeck){
       const inHole=Math.abs(P.x-iceHole.x)<14 && Math.hypot((P.x-iceHole.x)/14,(P.y-iceHole.y)/11)<=1;
       const immersion=inHole?1:clamp((marshDepth(P.x,P.y)-.035)/(.38-.035),0,1);
@@ -12101,12 +12199,27 @@ function winterHeatTick(dt,room,runDistance=0){
   if(rate<0&&s?.stage==='warning'&&!winterShelter(P))rate*=1+thermalBalance.warningWindLoss*stormStrength(s)/.84;
   const before=S.flags.warmth;
   S.flags.warmth=clamp(before+dt*rate,0,100);
-  P.byHeat=heated||byFire;P.byFire=byFire;
+  P.byHeat=rate>0;P.byFire=byFire;P.byStove=byStove;
   if(S.flags.warmth===0&&rate<0&&P.alive){
     const exposed=Math.max(0,dt-before/-rate);
     P.hp-=exposed*thermalBalance.frozenDamagePerSecond*rules().frostbite;
     if(P.hp<=0)kill(P,'cold');
   }
+}
+// Сон и ожидание: тот же расчёт тепла по минутам, без ран от мороза.
+// cold — тепло кончилось и продолжает уходить.
+function restHeatTick(dt,room,bed){
+  settleRoomAir();
+  const air=ambientAt(room,P.x,P.y),indoor=!!(room && winterShelter(P,room));
+  const {byFire,byStove}=heatSources(P,room);
+  let rate=thermalRate(air,indoor,byFire || byStove);
+  if(rate<0){
+    rate*=coatColdLoss()*(bed?thermalBalance.bedColdLoss:1);
+    if(indoor)rate*=thermalBalance.shelteredColdLoss;
+  }
+  S.flags.warmth=clamp(S.flags.warmth+dt*rate,0,100);
+  ineiSensors.delete(P);
+  return {warm:air>0,nearFire:byFire || byStove,cold:S.flags.warmth<=0 && rate<0};
 }
 
 const winterAlerts=[];
@@ -12179,7 +12292,7 @@ function updateInei(){
   needle.style.setProperty('--reach',Math.hypot(dx,rise)/405*100+'%');
   needle.setAttribute('aria-valuenow',String(Math.round(warmth)));
   heatMark.hidden=!P.byHeat;
-  heatMark.title=P.byFire?'Обогрев у огня':'Обогрев в помещении';
+  heatMark.title=P.byFire?'Обогрев у огня':P.byStove?'Обогрев у печи':'Обогрев в помещении';
 }
 function winterNotice(title,text,kind='job'){
   if(kind==='weather'){
@@ -28667,7 +28780,7 @@ function tickSharedMotion(dt){
     b.idle=b.walk || !sharedReady(e)?0:b.idle+dt;
     if(b.idle && (b.nextHeat==null || environmentTime>=b.nextHeat || b.idle===dt)){
       b.nextHeat=environmentTime+.48;
-      b.cold=e===P?(S.flags.warmth??100)<70:!winterRoomWarm(room) && ambientAt(room,e.x,e.y,false)<0;
+      b.cold=e===P?(S.flags.warmth??100)<70:ambientAt(room,e.x,e.y)<0;
       b.fire=b.cold && WORLD_FIRES.find(f=>dE(f,e)<49 && fireLit(f) && (winterFloor(f.x,f.y)||null)===room && los(e.x,e.y,f.x,f.y));
     }
   }
@@ -31034,8 +31147,9 @@ function sleepWinterHours(hours,waiting=false){
   endResidentScene();
   // Во сне голод идёт так же, как наяву: winterTuning.hunger в минуту.
   const foodPerHour=winterTuning.hunger*60*rules().hunger,healthPerHour=2;
-  const slept=waiting?hours:Math.min(hours,S.food/foodPerHour);
-  const end=S.min+slept*60;
+  const planned=waiting?hours:Math.min(hours,S.food/foodPerHour);
+  const start=S.min,end=S.min+planned*60;
+  let chilled=false;
   // Advance occupied shelters and outdoor residents through any fronts crossed by sleep.
   while(S.min<end){
     const dt=Math.min(1,end-S.min);
@@ -31055,16 +31169,23 @@ function sleepWinterHours(hours,waiting=false){
     }
     S.min+=dt;tickFreshSnow(dt);winterStormTick(dt);weatherSnowTracks(dt);
     const room=winterFloor(P.x,P.y);
-    tickCoatSnow(dt,room,winterRoomWarm(room),WORLD_FIRES.some(f=>fireLit(f) &&
-      dE(P,f)<thermalBalance.fireRadius && winterFloor(f.x,f.y)===room && los(P.x,P.y,f.x,f.y)));
+    // Тепло во сне идёт по воздуху комнаты. В холодном доме оно уходит, и герой просыпается.
+    const heat=restHeatTick(dt,room,!waiting);
+    tickCoatSnow(dt,room,heat.warm,heat.nearFire);
+    if(heat.cold && !waiting){chilled=true;break;}
   }
+  const slept=(S.min-start)/60;
   thermalTrackAt('street',S.min);
   S.food=Math.max(0,S.food-slept*foodPerHour);
   P.hp=Math.min(100,P.hp+slept*healthPerHour);P.st=100;
   // Fast-forward the fall as well as the world clock when waking.
   for(const o of objs)if(o.k==='body' && S.min-o.t>2)BODYFX.delete(o);
   clearColdFires();ageRemains();winterWildTick();cleanExpiredCrates();
-  if(S.food<1e-8){S.food=0;msg(waiting?'Ты проголодался, пока ждал.':'Ты проснулся от голода.','bad');}
+  if(chilled){
+    const stove=stoveIn(winterFloor(P.x,P.y));
+    msg(stove && stoveBurning(stove)?'Ты проснулся от холода: дом ещё не прогрелся.':'Ты проснулся от холода.','bad');
+  }
+  else if(S.food<1e-8){S.food=0;msg(waiting?'Ты проголодался, пока ждал.':'Ты проснулся от голода.','bad');}
 }
 function winterWeather(dt,runDistance=0){
   tickSettlementParley();tickSettlementStanding();
