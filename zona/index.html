@@ -11845,7 +11845,8 @@ function powderChunk(cx,cy){
     let contact=1;
     for(const lane of lanes){
       const u=x-lane.x,v=y-lane.y,t=clamp((u*lane.dx+v*lane.dy)/(lane.len2||1),0,1);
-      contact=Math.min(contact,.33+.67*clamp(Math.hypot(u-t*lane.dx,v-t*lane.dy)/lane.radius,0,1));
+      const worn=.33+.67*clamp(Math.hypot(u-t*lane.dx,v-t*lane.dy)/lane.radius,0,1);
+      contact=Math.min(contact,lane.end?lerp(1,worn,marshEndWear(lane.end,x,y)):worn);
     }
     if(y>northFence && y<southFence){
       for(const line of [21.05,22.65]){
@@ -18716,11 +18717,11 @@ function indexPackedGround(){
     const l=x*T,t=y*T,r=l+w*T,b=t+h*T;
     add({l,t,r,b},l,t,r,b);
   }
-  for(const [i,route] of atlasRoutes.entries()){
-    const radius=roadWidth(route,i)*.55;
+  for(const [i,route] of packedRoutes.entries()){
+    const radius=roadWidth(route,i)*.55,end=marshTrailEnd(route);
     for(let j=1;j<route.length;j++){
       const [a,b]=route[j-1],[c,d]=route[j],x=a*T,y=b*T,dx=(c-a)*T,dy=(d-b)*T;
-      add({x,y,dx,dy,len2:dx*dx+dy*dy,radius},Math.min(x,c*T)-radius,Math.min(y,d*T)-radius,Math.max(x,c*T)+radius,Math.max(y,d*T)+radius);
+      add({x,y,dx,dy,len2:dx*dx+dy*dy,radius,end},Math.min(x,c*T)-radius,Math.min(y,d*T)-radius,Math.max(x,c*T)+radius,Math.max(y,d*T)+radius);
     }
   }
   for(const r of district.levels)if(r.n===1)yard(r.x-.7,r.y-.7,r.w+1.4,r.h+1.4);
@@ -18961,7 +18962,7 @@ function roadWidth(route,index){
   return 44;
 }
 function winterRoadBed(route,index){
-  const width=roadWidth(route,index),samples=[];
+  const width=roadWidth(route,index),samples=[],end=marshTrailEnd(route);
   const motorway=route===baseRoad;
   const toIce=route===shoreLanes[6];
   let iceJoin=0;
@@ -18999,11 +19000,12 @@ function winterRoadBed(route,index){
       // Keep the centre of the worn lane inside the stair stringers near its foot.
       const toLookout=i===route.length-1 && route.at(-1)===lookoutFoot;
       const contact=route===towerLane?groundEase(s/34):toLookout?groundEase((1-k)*len/34):1;
-      const sweep=contact*span*(vnoise(s+index*197,39,117)-.5)*.47;
+      const endWear=end?marshEndWear(end,x,y):1;
+      const sweep=endWear*contact*span*(vnoise(s+index*197,39,117)-.5)*.47;
       const wornWidth=span*(.36+.34*vnoise(s+index*83,211,154)+.33*wear);
       const normal=Math.hypot(nx,ny)||1;
       nx/=normal;ny/=normal;
-      samples.push({x:x+sweep*nx,y:y+sweep*ny,yard,turn,span,nx,ny,s,w:wornWidth});
+      samples.push({x:x+sweep*nx,y:y+sweep*ny,yard,turn,span,nx,ny,s,endWear,w:wornWidth});
     }
     distance+=len;
   }
@@ -19019,7 +19021,7 @@ function winterRoadBed(route,index){
         // The lane between the carousel and swings dissolves into the scraped
         // landing in front of the seats, including its outer snow shoulders.
         const remaining=Math.max(0,distance-p.s);
-        let taper=1;
+        let taper=p.endWear;
         if(route===swingPath)taper=Math.min(1,Math.sqrt(remaining/74));
         if(toIce || route===woodpileSouth)taper=.18+.82*groundEase(remaining/58);
         if(route===emptyBlockPath)taper=.5+.5*groundEase(remaining/38);
@@ -25515,6 +25517,7 @@ const emptyBlockPath=[[404,291],[405.1,294.3],[405.4,299.3],[405.2,305.5],[405.5
 // It winds between the trees and joins the base road just north of the gate.
 const forestTrail=[[413.5,315.1],[409.5,325.5],[402.5,336],[398.5,349],[388,360.5],[372.5,366],[358.5,376],
   [350,391],[335,399.5],[319,404],[306,414.5],[296.5,428],[283,435.5],[270.5,438.5],[259.53,441.5]];
+const marshWalk=[[203.15,345.96],[180.48,321.89],[151.44,295.72],[116.64,269.32]];
 const atlasRoutes=[
   baseRoad,
   [[257.08,265.8],[298.78,271.08],[341.31,287.8],[384.12,292.2],[404,291],[419,289],[419,287]],
@@ -25522,10 +25525,24 @@ const atlasRoutes=[
   [[footbridge.x/T,footbridge.north/T],[270.1,173.9],[276.44,164.44],[301.32,154.19],[324.81,148.68],[345.12,130.45],[369.24,119.2],shoreLanes[2][0]],
   [[276.44,164.44],[219.73,156.52],[181.04,154.58],[132.4,152.2],[126,152.35],[123.3,151.75],[120.86,149.6],[100.8,133.24],[65,101.7],[62.5,100.65],[61.45,100.2],[61,99.72],lookoutFoot],
   [[264.12,332.03],[226.37,335.07],[203.15,345.96],[170.8,355.64],[142.83,383.4],[119.79,409.22],woodpileTrack[0],[103.85,428.22],[102.6,429.42],[95.52,435.36]],
-  [[203.15,345.96],[180.48,321.89],[151.44,295.72],[116.64,269.32]],
+  marshWalk,
   [[257.96,392.62],[219.73,408.61],[169.04,423.04],[95.52,435.36]],
   ...shoreLanes,...baseLanes,...pumpPaths,...hamletLanes,[[132.4,152.2],[131.5,149.5]],towerLane,emptyBlockPath,forestTrail
 ];
+// The survey continues to the crate on foot. Only the approaches on the banks are trodden.
+const marshRoadEnd=[148.95,293.92],channelRoadEnd=[147.96,345.97];
+const packedRoutes=atlasRoutes.map(route=>{
+  if(route===marshWalk)return [...route.slice(0,-1),marshRoadEnd];
+  if(route===pumpPaths[3])return [marshFork,channelRoadEnd];
+  return route;
+});
+function marshTrailEnd(route){
+  const end=route.at(-1);
+  return end===marshRoadEnd || end===channelRoadEnd?end:null;
+}
+function marshEndWear(end,x,y){
+  return groundEase(Math.hypot(x-end[0]*T,y-end[1]*T)/(end===channelRoadEnd?1.2*T:4*T));
+}
 const lakeShape=[290.27,62.86,122.5,59.14],marshShape=[117.52,270.2,46,31];
 const oldBoats=[[381.9,94.9,-.36],[386,93.9,.62],[386.85,89.65,-.27]];
 const gatePosts=[[256.6,456],[263.4,456]];
@@ -26040,7 +26057,7 @@ function prepareAtlasArt(){
   indexPackedGround();
   indexSettlementSnow();
   // The compound lane and the highway share a surveyed point between the gateposts.
-  district.roadBeds=atlasRoutes.flatMap((route,i)=>route===baseLanes[0] || route===iceFootpath?[]:[winterRoadBed(route,i)]);
+  district.roadBeds=packedRoutes.flatMap((route,i)=>route===baseLanes[0] || route===iceFootpath?[]:[winterRoadBed(route,i)]);
   for(let i=0;i<5;i++)bankArt[i]=makeBankArt(i);
   district.crowns=[6,7].map(id=>Array.from({length:8},(_,turn)=>winterTreeArt(id,turn)));
   district.snow=snowMaterial();prepareBaseLorry();preparePropShadows();
@@ -26080,8 +26097,9 @@ function drawAtlasRoutes(g,l,t,r,b){
   g.restore();
 }
 function roadImprints(g,l,t,r,b){
-  for(const [i,route] of atlasRoutes.entries()){
+  for(const [i,route] of packedRoutes.entries()){
     if(route===woodpileTrack)continue;
+    const end=marshTrailEnd(route);
     for(let n=1;n<route.length;n++){
       const [x,y]=route[n-1].map(v=>v*T),[u,v]=route[n].map(w=>w*T);
       if(Math.max(x,u)<l-50 || Math.min(x,u)>r+50 || Math.max(y,v)<t-50 || Math.min(y,v)>b+50)continue;
@@ -26089,10 +26107,12 @@ function roadImprints(g,l,t,r,b){
       for(let j=0;j*16<d;j++){
         const k=j*16,px=x+k*dx,py=y+k*dy;
         if(px<l-55 || px>r+55 || py<t-55 || py>b+55)continue;
+        if(end){g.save();g.globalAlpha*=marshEndWear(end,px,py);}
         for(let lane=0;lane<(i===0?3:1);lane++){
           const offset=(i===0?lane-1:0)*14+(j%2?3:-3)+4*Math.sin(j/7+lane);
           shoreEllipse(g,px-dy*offset,py+dx*offset,3.8,1.65,'#66707835',Math.atan2(dy,dx));
         }
+        if(end)g.restore();
       }
     }
   }
