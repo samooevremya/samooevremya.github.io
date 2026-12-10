@@ -10371,6 +10371,12 @@ function stormStrength(s){
   const start=s.start??s.until-60;
   return .12+.72*clamp((S.min-start)/Math.max(1,s.until-start),0,1);
 }
+// После фронта снег ещё идёт и редеет около полутора минут, а не обрывается.
+function stormAfterSnow(s=S.flags.blizzard){
+  if(!s || s.stage!=='calm' || s.endedAt==null || S.min<s.endedAt)return 0;
+  const k=clamp(1-(S.min-s.endedAt)/100,0,1);
+  return k*k*(3-2*k);
+}
 function winterStormTick(dt){
   const f=S.flags,s=f.blizzard||={stage:'calm',until:S.min+ri(540,1080),dir:0,cover:0};
   if(s.stage==='calm'&&S.min>=s.until){
@@ -10386,7 +10392,8 @@ function winterStormTick(dt){
     for(const e of ents){delete e.stormPlan;delete e.refugeRetry;delete e.blockedRefuge;}
   }
   const shelter=winterShelter(P),outside=!shelter;
-  if(s.stage==='calm')s.release=Math.max(0,(s.release||0)-dt/7);
+  // Позёмка стихает за 40 с.
+  if(s.stage==='calm')s.release=Math.max(0,(s.release||0)-dt/40);
   if(s.stage==='front'){
     // Residents keep the existing front rules. The player has a short uninterrupted exposure window.
     for(const e of ents)if(e!==P&&e.alive&&!e.wildId&&!winterShelter(e))kill(e,'blizzard');
@@ -10395,7 +10402,7 @@ function winterStormTick(dt){
   }else s.exposure=0;
   const target=outside&&s.stage!=='calm'?(s.stage==='front'?1:.09+.64*stormStrength(s)):0;
   const delta=target-s.cover;
-  const speed=delta>0?(s.stage==='front'?2.5:.052):winterRoomWarm(shelter)?1/12:1/18;
+  const speed=delta>0?(s.stage==='front'?2.5:.052):winterRoomWarm(shelter)?1/12:1/40;
   s.cover+=Math.sign(delta)*Math.min(Math.abs(delta),speed*dt);
 }
 function winterWindMove(mx,my){
@@ -10430,7 +10437,8 @@ function winterScreenEffects(toScreen){
   const threshold=thermalBalance.frostStarts;
   const s=S.flags.blizzard,cold=S.flags.warmth<=threshold?lerp(.06,1,1-S.flags.warmth/threshold):0,cover=s?.cover||0;
   if(s && stormStrength(s)>0){
-    if(!winterShelter(P))drawBlowingSnow(s,stormStrength(s));
+    // Позёмка предупреждения набирает силу, а не появляется разом.
+    if(!winterShelter(P))drawBlowingSnow(s,stormStrength(s),s.stage==='warning'?clamp((S.min-(s.start??S.min))/15,0,1):1);
     else if(toScreen)stormThroughDoor(winterFloor(P.x,P.y),s,stormStrength(s),toScreen);
   }
   if(cold){
@@ -11569,13 +11577,14 @@ function snowfallSprites(){
 function snowfallKind(snow){return Object.keys(snowfallTypes).find(k=>snowfallTypes[k]===snow);}
 // lit(x,y) gives 0..1 light on a flake at that screen point; without it the
 // whole fall and the veil are painted.
-function drawSnowfall(kind,lit=null){
+// strength 0..1 thins the fall while it starts and stops.
+function drawSnowfall(kind,lit=null,strength=1){
   const look=snowfallLook[kind],snow=snowfallTypes[kind];
-  if(!look)return;
+  if(!look || strength<=0)return;
   const art=snowfallSprites(),t=environmentTime,area=clamp(VW*VH/329000,.6,2.2);
-  const count=Math.round(look.count*area),k=Z;
+  const count=Math.round(look.count*area*Math.min(1,strength)),k=Z;
   ctx.save();
-  if(!lit){ctx.globalAlpha=look.veil;ctx.drawImage(art.veil,-VW*.08,-VH*.08,VW*1.16,VH*1.16);}
+  if(!lit){ctx.globalAlpha=look.veil*Math.min(1,strength);ctx.drawImage(art.veil,-VW*.08,-VH*.08,VW*1.16,VH*1.16);}
   const wind=snow.drift*70,spanX=VW+60,spanY=VH+60;
   for(let i=0;i<count;i++){
     // Each flake falls for 2.6–4.4 s; a new fall starts somewhere else.
@@ -11596,15 +11605,15 @@ function drawSnowfall(kind,lit=null){
 // At night the beam of the hero's torch catches the falling flakes: drawn over the
 // night layer, brightest near the lamp and along the middle of the cone.
 function snowInBeam(dk){
-  const snow=snowfallAt(S.min);
-  if(!snow || !P.alive || winterShelter(P) || stormStrength(S.flags.blizzard)>0 || !visibleHeroLight())return;
+  const now=snowfallNow();
+  if(!now || !P.alive || winterShelter(P) || !visibleHeroLight())return;
   const radius=330,half=.42,night=clamp(dk/.6,0,1);
-  drawSnowfall(snowfallKind(snow),(x,y)=>{
+  drawSnowfall(now.kind,(x,y)=>{
     const dx=cam.x+(x-VW/2)/Z-P.x,dy=cam.y+(y-VH/2)/Z-P.y,d=Math.hypot(dx,dy);
     if(d<10 || d>radius)return 0;
     const off=Math.abs(angD(P.ang,Math.atan2(dy,dx)));
     return off>half?0:(1-off/half)**.7*(1-d/radius)*night;
-  });
+  },now.strength);
 }
 
 // Field recordings run independently of the door animation. Closing a leaf only
@@ -12705,16 +12714,19 @@ function skyCover(t=S.min){
   let cover;
   if(o && t<o.until)cover=skyTypes[o.mode]?skyTypes[o.mode].cover:snowfallTypes[o.mode]?1:0;
   else{
-    // Погода держится часа три, к концу срока плавно переходит в следующую.
-    const seed=f.snowSeed||1,pos=t/skyBlock,block=Math.floor(pos),k=clamp((pos-block-.8)/.2,0,1);
+    // Погода держится часа три, последний час плавно переходит в следующую.
+    const seed=f.snowSeed||1,pos=t/skyBlock,block=Math.floor(pos),k=clamp((pos-block-.65)/.35,0,1);
     cover=lerp(skyBlockCover(block,seed),skyBlockCover(block+1,seed),k*k*(3-2*k));
     for(let n=Math.floor(t/320)-1;n<=Math.floor(t/320)+1;n++){
       const ev=snowWindow(n);
-      cover=Math.max(cover,clamp((t-ev.start+40)/30,0,1)*clamp((ev.start+ev.length+25-t)/20,0,1));
+      cover=Math.max(cover,clamp((t-ev.start+40)/30,0,1)*clamp((ev.start+ev.length+40-t)/40,0,1));
     }
   }
-  const stage=f.blizzard?.stage;
-  if(stage && stage!=='calm')cover=Math.max(cover,stage==='warning'?.85:1);
+  // Перед метелью небо затягивает минуту, после фронта оно расходится две.
+  const s=f.blizzard,stage=s?.stage;
+  if(stage==='warning'){const m=t-(s.start??t),k=clamp(m/40,0,1);cover=Math.max(cover,.85*k*k*(3-2*k)+.15*clamp((m-40)/20,0,1));}
+  else if(stage==='front')cover=1;
+  else if(s?.endedAt!=null && t>=s.endedAt){const k=clamp((t-s.endedAt)/120,0,1);cover=Math.max(cover,1-k*k*(3-2*k));}
   return cover;
 }
 let skyNowAt=null,skyNowCover=0;
@@ -19713,6 +19725,15 @@ function snowfallAt(t){
   const event=snowWindow(Math.floor(t/320));
   return t>=event.start && t<event.start+event.length?snowfallTypes[event.kind]:null;
 }
+// Снегопад начинается с редких хлопьев, густеет и так же редеет к концу.
+function snowfallStrength(t){
+  const override=S.flags.testWeather;
+  if(override && t<override.until)return snowfallTypes[override.mode]?1:0;
+  const event=snowWindow(Math.floor(t/320)),end=event.start+event.length;
+  if(t<event.start || t>=end)return 0;
+  const k=clamp(Math.min((t-event.start)/(event.length*.3),(end-t)/(event.length*.35)),0,1);
+  return .12+.88*k*k*(3-2*k);
+}
 function traceAlpha(t){return clamp(1-(snowDepth(S.min)-snowDepth(t))*2.15,0,1);}
 // Only falling snow adds cover. A footprint stores the cover at the time of contact.
 function weatherSnowTracks(dt){
@@ -19891,10 +19912,18 @@ function renderWinterMarks(vx,vy,vw,vh){
     else if(m.type==='drag'||m.type==='smear')drawWinterFurrow(m,alpha);
   }
 }
+// Какой снег видно сейчас и насколько густой: снегопад по календарю, снег после
+// метели; с началом метели снегопад за 15 с сменяется позёмкой.
+function snowfallNow(){
+  const s=S.flags.blizzard,snow=snowfallAt(S.min),after=stormAfterSnow(s);
+  if(s?.stage==='front' || !snow && !after)return null;
+  let strength=snow?Math.max(snowfallStrength(S.min),after):after;
+  if(s?.stage==='warning')strength*=1-clamp((S.min-(s.start??S.min))/15,0,1);
+  return strength>0?{kind:snow?snowfallKind(snow):'snow',strength}:null;
+}
 function snowScreen(){
-  if(winterShelter(P)||stormStrength(S.flags.blizzard)>0)return;
-  const snow=snowfallAt(S.min);
-  if(snow)drawSnowfall(snowfallKind(snow));
+  const now=!winterShelter(P) && snowfallNow();
+  if(now)drawSnowfall(now.kind,null,now.strength);
 }
 function winterSurface(x,y){
   if(S.flags.onLookout || P.baseStairs)return 'winterBoard';
