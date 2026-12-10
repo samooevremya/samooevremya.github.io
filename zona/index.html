@@ -24237,32 +24237,36 @@ function marshDepth(x,y){
   return shore*clamp(.28+vnoise(u,v,7)*.58+grain*.28,.16,1);
 }
 // Sample the shoreline in world space with a shared apron between chunks.
+// Вода и мокрый снег у берега собираются в разных холстах. Safari (и любой браузер
+// на iPhone) рисует холст в кусок земли отложенно: если тот же холст сразу
+// перерисовать под второй слой, вода берёт его уже в виде снежной кромки и пропадает.
 function paintThaw(g,l,t,size){
   const spacing=4,n=Math.ceil(size/spacing)+2;
-  const mask=winterCanvas(n,n),m=mask.getContext('2d'),pixels=m.createImageData(n,n);
-  const shore=m.createImageData(n,n);
+  const water=new ImageData(n,n),shore=new ImageData(n,n);
   let present=false;
   for(let j=0;j<n;j++)for(let i=0;i<n;i++){
     const x=l+(i-.5)*spacing,y=t+(j-.5)*spacing,d=marshDepth(x,y);
     if(!d)continue;
     present=true;
     const grain=vnoise(x,y,7),crust=vnoise(x+y*.28,y,30);
-    const water=groundEase((d-.11+(grain-.5)*.11+(.5-crust)*.14)/.23);
-    const slush=groundEase(d/.12)*(1-water);
+    const wet=groundEase((d-.11+(grain-.5)*.11+(.5-crust)*.14)/.23);
+    const slush=groundEase(d/.12)*(1-wet);
     const k=4*(j*n+i);
-    pixels.data[k+3]=255*Math.max(.26*slush,water*(.72+.24*groundEase(d/.7)));
+    water.data[k+3]=255*Math.max(.26*slush,wet*(.72+.24*groundEase(d/.7)));
     shore.data[k+3]=220*slush*(.38+.58*crust);
   }
   if(!present)return;
-  const c=winterCanvas(size,size),q=c.getContext('2d');
-  const material=q.createPattern(district.images.marshWater,'repeat');
-  material.setTransform(new DOMMatrix().translate(-l,-t).rotate(-13).scale(.68));
-  for(const [fill,alpha] of [[material,pixels],[district.surface.pack,shore]]){
-    q.globalCompositeOperation='source-over';q.clearRect(0,0,size,size);
-    q.save();
-    if(alpha===shore)q.translate(-l,-t);
-    q.fillStyle=fill;q.fillRect(alpha===shore?l:0,alpha===shore?t:0,size,size);q.restore();
-    m.putImageData(alpha,0,0);q.globalCompositeOperation='destination-in';
+  for(const [alpha,world] of [[water,false],[shore,true]]){
+    const mask=winterCanvas(n,n);mask.getContext('2d').putImageData(alpha,0,0);
+    const c=winterCanvas(size,size),q=c.getContext('2d');
+    if(world){q.translate(-l,-t);q.fillStyle=district.surface.pack;}
+    else{
+      const material=q.createPattern(district.images.marshWater,'repeat');
+      material.setTransform(new DOMMatrix().translate(-l,-t).rotate(-13).scale(.68));
+      q.fillStyle=material;
+    }
+    q.fillRect(world?l:0,world?t:0,size,size);
+    q.setTransform(1,0,0,1,0,0);q.globalCompositeOperation='destination-in';
     q.drawImage(mask,-spacing,-spacing,n*spacing,n*spacing);g.drawImage(c,l,t);
   }
 }
