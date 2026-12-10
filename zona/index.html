@@ -1467,6 +1467,10 @@ body.is-touch.berezki .touch.zt :is(#b-run,#b-jump,#b-crouch):not([data-layout])
   top:auto!important;bottom:calc(var(--margin) + var(--sab));right:calc(var(--margin) + var(--sar) + var(--offset)*var(--step));width:var(--key);height:var(--key)
 }
 body.berezki #b-run{--offset:0}body.berezki #b-crouch{--offset:1}
+/* Полёт: слева от фонаря. */
+body.is-touch.berezki .touch.zt #b-fly:not([data-layout]){top:calc(var(--margin) + var(--sat) + var(--step))!important;bottom:auto;right:calc(var(--margin) + var(--sar) + var(--step));width:var(--key);height:var(--key)}
+body.is-touch.berezki .touch.zt #b-fly svg{width:62%;height:62%}
+body.is-touch.berezki .touch.zt #b-fly.on{border-color:#d2b77e!important;background:rgba(79,66,42,.85)!important;color:#f3ddae}
 body.is-touch.berezki .touch.zt #b-jump:not([data-layout]){--offset:0;bottom:calc(var(--margin) + var(--sab) + var(--step))}
 body.berezki.is-touch .touch.zt #b-fire:not([data-layout]) {width:76px;height:76px;right:calc(var(--margin) + var(--sar) + var(--step)*2.12);bottom:calc(var(--margin) + var(--sab) + var(--step)*.42)}
 body.berezki.is-touch .touch.zt .mb {font-size:10px;background:#303e43;color:var(--ink);border:1px solid #c4bcaa70}
@@ -1481,6 +1485,7 @@ body.berezki .inei-heating{border-radius:50%;background:#ffc360;box-shadow:0 0 5
   body.berezki .hud.zh #wpnbox{right:calc(var(--margin) + var(--sar));top:calc(var(--margin) + var(--sat) + var(--step))}
   body.berezki .hud.zh #det:not([data-layout]),body.berezki.is-touch .touch.zt .rb.c1:not([data-layout]),body.berezki.is-touch .touch.zt .rb.c2:not([data-layout]),body.berezki.is-touch .touch.zt .rb.c3:not([data-layout]){top:auto!important;bottom:calc(var(--sab) + 122px + var(--step)*(4 - var(--row)))}
   body.berezki .hud.zh .inei{width:80vw;bottom:185px}
+  body.berezki.is-touch .touch.zt #b-fly:not([data-layout]){top:auto!important;bottom:calc(var(--sab) + 122px + var(--step)*3)}
 }
 @media (max-height:359px) and (orientation:landscape){
   body.berezki.is-touch .touch.zt #b-inei:not([data-layout]){right:calc(var(--margin) + var(--sar) + var(--step));--row:2}
@@ -1510,6 +1515,7 @@ body.berezki #quest[data-notice="weather"]::before{content:'';position:absolute;
 @media (min-width:740px) and (orientation:landscape){
   body.berezki.is-touch .touch.zt{--margin:clamp(22px,3.5vw,48px)}
   body.berezki .hud.zh #det:not([data-layout]){right:calc(3.5vw + var(--sar));top:calc(17vh + var(--sat))!important}
+  body.berezki.is-touch .touch.zt #b-fly:not([data-layout]){right:calc(3.5vw + var(--sar) + var(--step));top:calc(17vh + var(--sat))!important}
   body.berezki.is-touch .touch.zt :is(#b-rel,#b-med,#b-inei):not([data-layout]){top:calc(17vh + var(--sat) + var(--step)*(var(--row) - 1))!important}
   body.berezki.is-touch .touch.zt #b-fire:not([data-layout]){right:calc(var(--margin) + var(--sar) + 2.1*var(--step));bottom:calc(max(19vh,var(--margin) + clamp(54px,6.2vw,78px) + 3px) + var(--sab))}
   body.berezki.is-touch .touch.zt #b-crouch:not([data-layout]){--offset:1.38}
@@ -2073,6 +2079,7 @@ addEventListener('unhandledrejection',function(e){var r=e.reason;show('Ошиб�
 <button type="button" class="rb c3" id="b-inei" aria-label="Иней (удерживать)" aria-pressed="false" title="Удерживайте, чтобы проверить температуру и тепло"><svg viewBox="0 0 24 24" aria-hidden="true"><g stroke="currentColor" fill="none" stroke-width="1.6"><circle cx="12" cy="12" r="8"/><path d="m12 12 4-4M8 5l1-4h6l1 4M8 19l1 4h6l1-4"/></g></svg></button>
   <button type="button" class="rb c4" id="b-crouch" aria-label="Присесть"><svg viewBox="0 0 24 24"><circle cx="11" cy="4.2" r="2.6"/><path d="M8 8.5h5.5l2.5 4.5 3.5 1v2l-4.6-1.2-1.4-2.3-1 3 3 2.5V22h-2.2v-3.3l-3.5-2.5L9 21H6.8l1.6-6.4z"/></svg></button>
   <button type="button" class="rb c5" id="b-jump" aria-label="Прыжок"><svg viewBox="0 0 24 24"><circle cx="13" cy="3.6" r="2.4"/><path d="M9.5 7.5l5 .5 2.6 3.4 3.4.6-.4 2-4.4-.9-1.4-1.7-1.2 3 3.2 3.4-1.6 1.4-3.8-3.8-2.6 4.6-1.9-1 3-6.2-1.7.6-1.4 3-1.8-.8 2-4.5z"/><path d="M3 22h18" stroke="currentColor" stroke-width="1.6" stroke-dasharray="2 2"/></svg></button>
+  <button type="button" class="rb" id="b-fly" aria-label="Полёт" aria-pressed="false" title="Полёт: взлететь и опуститься (G)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l5 6h-3.2v5.2h-3.6V8.5H7z"/><path d="M2 12.6c3 0 5.6 1.2 7.3 3.4L12 18.6l2.7-2.6c1.7-2.2 4.3-3.4 7.3-3.4-1.1 3.7-4.1 6.6-7.6 7.6L12 21.8l-2.4-1.6C6.1 19.2 3.1 16.3 2 12.6z"/></svg></button>
   <button type="button" class="rb w" id="b-wpn" aria-label="Сменить оружие" hidden></button>
 </div>
 </div>
@@ -2869,7 +2876,7 @@ function freshS(difficulty='normal') {
 // Места заданы в координатах исходной деревни. Жители и декор вместе переносятся в большой Кордон.
 // Perception supplies a remembered position. Hidden actors never supply fresh coordinates.
 function mutantPrey(o){
-  return o && o.alive && o.kind==='human' && o.fac!=='trader' && !o.captive;
+  return o && o.alive && o.kind==='human' && o.fac!=='trader' && !o.captive && !o.flight;
 }
 function leaveHunt(e){
   e.tgt=e.trail=e.path=e.wander=null;e.routeRetry=0;e.returning=true;
@@ -3569,6 +3576,7 @@ function melee(sh, W) {
   if (hit) hurt(hit, W.dmg * rnd(0.9, 1.1) * (sneak ? 3 : 1), sh, sh.ang, null, true);
 }
 function hurt(e, dmg, src, ang, shot, meleeHit=false, bulletHit=false) {
+  if(e===P && P.flight)return;
   let witnesses;
   if(src===P && e.fac==='loner' && e.alive && dmg>0){
     const lethal=!e.protectedResident && dmg>=e.hp;
@@ -3615,6 +3623,7 @@ function hurt(e, dmg, src, ang, shot, meleeHit=false, bulletHit=false) {
   if (e.hp <= 0) kill(e, src,!!shot || e.blastAt===S.min,witnesses);
 }
 function kill(e, src,loud=false,attackWitnesses) {
+  if(e===P && P.flight)return;
   if (e.protectedResident || e.sid === 'sid') return;
   // Only the hero can end the arms dealer's rounds; wolves and frost only drive him off.
   if(e.gunrunner && src!==P){e.hp=Math.max(e.hp,1);if(!e.fleeing)startGunrunnerLeave(e,false);return;}
@@ -3680,7 +3689,7 @@ function pVis() {
 }
 /* враг ещё не в бою с игроком: копит подозрение (0..1). Видит только перед собой (~115°), сзади — только на слух */
 function stealthTick(e, dt) {
-  if (!P.alive || !hostile(e, P) || e.tgt === P || P.cloak > 0.7) { if (e.tgt === P) e.aw = 1; return; }
+  if (!P.alive || !hostile(e, P) || e.tgt === P || P.cloak > 0.7 || P.flight) { if (e.tgt === P) e.aw = 1; return; }
   const d = dE(e, P), aP = Math.atan2(P.y - e.y, P.x - e.x), range = sight(e) * pVis();
   let gain = 0;
   if (d < range && Math.abs(angD(e.ang, aP)) < 1.0 && seesActor(e, P)) gain = 0.45 + 2.4 * (1 - d / range);
@@ -3697,7 +3706,7 @@ function findTarget(e) {
   let best = null, bd = 1e9;
   const sr = sight(e);
   for (const o of ents) {
-    if (!o.alive || o === e || !hostile(e, o) || o.cloak > 0.7) continue;
+    if (!o.alive || o === e || !hostile(e, o) || o.cloak > 0.7 || o.flight) continue;
     const d = dE(e, o);
     if (o === P && e.kind === 'human' && e.tgt !== P) { if ((e.aw || 0) < 1 || d > sr * 1.2 || d >= bd) continue; }   // игрока сначала надо заметить
     else if (d > sr || d >= bd) continue;
@@ -3721,6 +3730,7 @@ function aiHuman(e, dt) {
   if (e.think <= 0) {
     e.think = 0.25 + Math.random() * 0.15;
     const t = findTarget(e);
+    if(e.tgt===P && P.flight)e.tgt=null;
     if (t && t !== e.tgt) { e.tgt = t; e.react = rnd(0.35, 0.8); if (chance(0.6)) callout(e, 'combat'); }
     if (!t && e.tgt && (!e.tgt.alive || !hostile(e, e.tgt))) e.tgt = null;
     // охрана южного блокпоста
@@ -4170,6 +4180,7 @@ function gunSpread(W,condition,bloom=0,movementPenalty=0,crouched=false){
   return Math.max(0,W.spread+(100-condition)*.0008+bloom+movementPenalty-(crouched?.015:0))*rules().spread;
 }
 function playerFire() {
+  if(P.flight)return;
   if(groundAction || layingFire?.kind || pickingFirewood())return;
   if(draggedBody)return;
   const W = WP[S.weapon];
@@ -4338,6 +4349,7 @@ function resolveActorContacts(dt){
       if(Math.abs((a.towerHeight||0)-(b.towerHeight||0))>20)continue;
       const dx = b.x - a.x, dy = b.y - a.y;
       const other = a === P ? b : b === P ? a : null;
+      if(other && P.flight)continue;
       const atSeat = other && other.sit && other.fac === 'loner' && other.fireRef === FIRE && dE(other, FIRE) < 130;
       const friendly=other?.kind==='human' && other.fac==='loner' && !hostile(other,P);
       const rr=(a.r+b.r)*(friendly ? .72 : 1);
@@ -4385,8 +4397,8 @@ function update(dt) {
   const oldX = P.x, oldY = P.y;
   tickWinterKnife(dt);tickDoorLeaves(dt);
   if (P.alive) updatePlayer(dt);
-  if(P.alive)stepOnPit(dt,oldX,oldY);
-  if(P.alive)brushWinterBranches(P,oldX,oldY,dt);
+  if(P.alive && !P.flight)stepOnPit(dt,oldX,oldY);
+  if(P.alive && !P.flight)brushWinterBranches(P,oldX,oldY,dt);
   tickSelfCare(dt);tickHeroActions(dt);tickOutdoorGestures(dt);tickCameraZoom(dt);
   updateBodies(dt);
   if (!P.alive && deathT > 0) { deathT -= dt; if (deathT <= 0) onDeath(); }
@@ -4610,6 +4622,7 @@ function updatePlayer(dt) {
   P.bloomDelay = Math.max(0,(P.bloomDelay || 0)-dt);
   if (!P.bloomDelay) P.bloom = Math.max(0,P.bloom-dt*.17);
   P.shotFlash = Math.max(0,(P.shotFlash || 0)-dt);
+  if(P.flight){tickHeroFlight(dt);return;}
   survival(dt);
   if (!P.alive) return;
   if (P.reload > 0) {
@@ -4763,7 +4776,7 @@ const marshPreview=new URLSearchParams(location.search).get('preview')==='marsh'
 const KEY = marshPreview ? 'berezki-preview-marsh' : basePreview ? 'berezki-preview-base' : shorePreview ? 'berezki-preview-shore' : 'berezki-native-v1';   // QA-прогоны не трогают сохранение игрока
 function save(quiet,slot=0) {
   if (!P || !P.alive) return false;
-  const spot=benchRest?benchRest.from:P;
+  const spot=benchRest?benchRest.from:P.flight?(P.flight.land||flightLanding(P.x,P.y)):P;
   S.x = spot.x; S.y = spot.y; S.hp = P.hp;
   let f = ''; for (let i = 0; i < fog.length; i += 6) { let v = 0; for (let b = 0; b < 6; b++) v |= (fog[i + b] ? 1 : 0) << b; f += String.fromCharCode(48 + v); }
   S.fog = f;
@@ -5171,6 +5184,7 @@ function eaveWindow(h,lift){
   return {size:h.storeys>1?0:128,fade:clamp((P.y+16-ry)/ramp,0,1),ghost:h.storeys>1};
 }
 function captureEave(h){
+  if(P.flight)return false;
   const w=h.w*T,d=h.h*T;
   const gap=Math.max(h.x*T-P.x,P.x-(h.x*T+w),h.y*T-P.y,P.y-(h.y*T+d));
   const lift=h.residenceWalls && perspective?roofLift(h):0;
@@ -5215,6 +5229,7 @@ function showUnderEave(){
   ctx.globalAlpha=eaveView.fade;ctx.drawImage(eaveView,P.x-eave/2,P.y-eave/2,eave,eave);
 }
 function roofHidden(h) {
+  if(P.flight)return false;
   const px = P.x / T, py = P.y / T;
   if(h.passages?.some(p=>{
     const d=distanceToThreshold(p,P);
@@ -5422,6 +5437,7 @@ function render() {
   paintRoundMarks(ctx,inView);
   let winterIndex=0;
   for (const e of vis) {
+    if(e===P && P.flight)continue;
     const depth=e.towerHeight>0 ? garrisonTower.y+40 : e===P && S.flags.onLookout ? lookout.y+lookout.half+lookout.run+1 : winterActorDepth(e);
     while(winterIndex<winterProps.length && winterProps[winterIndex].depth<depth)drawAtlasProp(ctx,winterProps[winterIndex++]);
     // Only the obstacle below the airborne player changes layer.
@@ -5543,6 +5559,7 @@ function render() {
   for (let i = 0; i + 1 < py0.length; i++) { const a = py0[i], b = py0[i + 1]; if (!inView(a.x, a.y, 600) && !inView(b.x, b.y, 600)) continue; [-6, 0, 6].forEach(o => { ctx.beginPath(); ctx.moveTo(a.x + 10 + o, a.y + 10 - o); ctx.quadraticCurveTo((a.x + b.x) / 2 + 10 + o, (a.y + b.y) / 2 + 30, b.x + 10 + o, b.y + 10 - o); ctx.stroke(); }); }
   ctx.restore();
   if (perspective && ART) drawCheckpointSpan(inView);
+  if(P.flight)drawFlyingHero();
   drawSkyShade(vx,vy,vw,vh);
   ctx.globalAlpha = 1;
   if(!winterFloor(P.x,P.y))for (const c of crows) {
@@ -6969,6 +6986,8 @@ function g7Tick(dt) {
   for (const e of ents) {
     if (!e.alive || e.qaRig) continue;   // qaRig — только для приёмочных кадров: состояние задано вручную
     let g = GAIT.get(e); if (!g) { g = { x: e.x, y: e.y, dist: 0, moveT: 0 }; GAIT.set(e, g); }
+    // В полёте ноги не ступают: ни шагов, ни следов, ни звука.
+    if(e===P && P.flight){g.x=e.x;g.y=e.y;g.moveT=0;continue;}
     const dx=e.x-g.x, dy=e.y-g.y;
     let d = Math.hypot(dx,dy); g.x = e.x; g.y = e.y;
     const tele = d > 40;   // загрузка, перестановка, телепорт, переход: не считать ходьбой
@@ -7976,7 +7995,7 @@ function breakFieldBox(o) {
 /* Сенсорная раскладка принадлежит устройству, отдельно от сохранения кампании. */
 const CONTROL_NAMES = {
   joy:'Джойстик', 'b-fire':'Огонь', 'b-run':'Бег', 'b-rel':'Перезарядка',
-  'b-med':'Аптечка', ...{'b-inei':'Иней (удерживать)'}, 'b-crouch':'Присесть', 'b-jump':'Прыжок', det:'Фонарь'
+  'b-med':'Аптечка', ...{'b-inei':'Иней (удерживать)'}, 'b-crouch':'Присесть', 'b-jump':'Прыжок', 'b-fly':'Полёт', det:'Фонарь'
 };
 const CONTROL_KEY = 'zona-touch-layout-v1';
 const FIRE_KEY='zona-touch-fire-v1';
@@ -9770,6 +9789,7 @@ addEventListener('keydown', e => {
   if (k === 'KeyB') healWith('bandage');
   if (k === 'KeyH') quickHeal();
   if (k === 'KeyV') startJump();
+  if (k === 'KeyG' && !e.repeat) toggleFlight();
   if (k === 'KeyL') toggleTorch();
   if (/^Digit[1-8]$/.test(k)) {
     const keyWeapon=WORDER[Number(k.slice(-1))-1];
@@ -12512,8 +12532,10 @@ function cameraDanger(){
 function tickCameraZoom(dt){
   const danger=cameraDanger();
   cameraCalm=danger?0:cameraCalm+dt;
-  if(zoomFixed || !IN.touch){Z=ZFIELD;return;}
-  const near=cameraCalm>2.5,target=near?zoomNear:ZFIELD;
+  // В полёте камера отъезжает: видно дальше.
+  const lift=1-flightZoom*(P?.flight?.h||0);
+  if(zoomFixed || !IN.touch){Z=ZFIELD*lift;return;}
+  const near=cameraCalm>2.5 && lift===1,target=(near?zoomNear:ZFIELD)*lift;
   Z=lerp(Z,target,1-Math.exp(-dt*(near?1.6:5)));
   if(Math.abs(Z-target)<.002)Z=target;
 }
@@ -14370,6 +14392,86 @@ function drawFieldAdmin(){
   host.prepend(status);
 }
 
+// Полёт для проверки мира. Кнопка «Полёт» (на клавиатуре G) поднимает Виктора над
+// картой, повторное нажатие опускает его на ближайшее свободное место. В воздухе он
+// летит над домами, лесом, водой и заборами, его не видят люди и звери, урона, голода,
+// холода и следов нет; время идёт как обычно. Камера отъезжает, чтобы видеть дальше.
+// Полёт не сохраняется: сохранение пишет точку, куда Виктор приземлится.
+// TODO перед выпуском в магазины: убрать кнопку «Полёт» вместе с «Админ-меню».
+const flightRise=.7,flightSpeed=300,flightZoom=.4,flightLift=34;
+function flightBlocked(){
+  if(S.flags.onLookout || S.flags.stationDeck || P.baseStairs || P.towerHeight>0 || P.towerTravel)return 'Сначала спустись на землю.';
+  if(benchRest || P.sit || bodyGrip || draggedBody || bodySearch || groundAction || layingFire?.kind || P.jumpT>0 || P.pitSlip>0)
+    return 'Сначала освободи руки и встань.';
+  return '';
+}
+function toggleFlight(){
+  if(!P.alive || panel)return;
+  const f=P.flight;
+  if(f){
+    if(f.up){f.up=false;f.from={x:P.x,y:P.y,h:f.h};f.land=flightLanding(P.x,P.y);f.t=0;}
+    return;
+  }
+  const why=flightBlocked();
+  if(why){msg(why);return;}
+  releaseFireStick();iceMotion.delete(P);
+  P.crouch=0;P.sprinting=false;P.flight={h:0,up:true};
+  flightButton();
+}
+function flightButton(){const b=$('b-fly');b.setAttribute('aria-pressed',String(!!P.flight));b.classList.toggle('on',!!P.flight);}
+// Свободная земля под ногами: проходимая клетка, без стен, предметов, воды и проруби.
+function flightGround(x,y){
+  const i=Math.floor(x/T),j=Math.floor(y/T);
+  if(!inb(i,j) || !nav[j*MW+i] || marshDepth(x,y)>.035)return false;
+  if(Math.abs(x-iceHole.x)<P.r+18 && Math.abs(y-iceHole.y)<P.r+14)return false;
+  return clearFooting(x,y,P.r+1);
+}
+function flightLanding(x,y){
+  if(flightGround(x,y))return {x,y};
+  for(let r=T/2;r<60*T;r+=T/2){
+    const n=Math.ceil(2*Math.PI*r/(T/2));
+    for(let k=0;k<n;k++){
+      const a=k/n*2*Math.PI,px=x+Math.cos(a)*r,py=y+Math.sin(a)*r;
+      if(flightGround(px,py))return {x:px,y:py};
+    }
+  }
+  return {x,y};
+}
+function tickHeroFlight(dt){
+  const f=P.flight;
+  P.aimRay=null;P.lock=null;G.near=null;P.sprinting=false;P.crouch=0;P.reload=0;
+  if(f.up){
+    f.h=Math.min(1,f.h+dt/flightRise);
+    let mx=IN.moveX,my=IN.moveY;const ml=Math.hypot(mx,my);
+    if(ml>1){mx/=ml;my/=ml;}
+    if(ml>.08){
+      const sp=flightSpeed*(IN.sprint || IN.runPointer!==null?2:1)*(.2+.8*f.h);
+      P.x=clamp(P.x+mx*sp*dt,P.r,WW-P.r);P.y=clamp(P.y+my*sp*dt,P.r,WH-P.r);
+      P.ang+=angD(P.ang,Math.atan2(my,mx))*Math.min(1,dt*8);
+    }
+    return;
+  }
+  // Посадка: плавно вниз и к свободному месту.
+  const {from,land}=f,length=flightRise+dE(from,land)/400;
+  f.t=Math.min(1,f.t+dt/length);
+  const k=f.t*f.t*(3-2*f.t);
+  P.x=lerp(from.x,land.x,k);P.y=lerp(from.y,land.y,k);f.h=from.h*(1-k);
+  if(f.t<1)return;
+  P.flight=null;P.x=land.x;P.y=land.y;collide(P);flightButton();
+  const ground=surf(P.x,P.y);emitFootfall(ground,1.35);play(ground);
+}
+// Виктор в воздухе рисуется поверх деревьев и крыш, тень остаётся на земле.
+function drawFlyingHero(){
+  const h=P.flight.h;
+  ctx.save();ctx.globalAlpha=.36*(1-.35*h);ctx.fillStyle='#1c2428';
+  ctx.beginPath();ctx.ellipse(P.x+h*8,P.y+3,P.r*(1.15-.3*h),P.r*(.72-.18*h),0,0,6.28);ctx.fill();ctx.restore();
+  const s=1+.35*h;
+  ctx.save();ctx.translate(P.x,P.y-h*flightLift);ctx.scale(s,s);ctx.translate(-P.x,-P.y);
+  drawHuman(P,ctx);ctx.restore();
+}
+$('b-fly').addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();audioInit();toggleFlight();});
+$('b-fly').addEventListener('click',e=>{if(e.detail===0)toggleFlight();});
+
 // The first exchange opens the replies below it. The chosen reply also sets
 // the line this resident uses when the player next comes back.
 const residentStories={
@@ -16072,7 +16174,7 @@ function restoreStrangers(){
   strangersLoaded=true;
   for(let i=WORLD_FIRES.length-1;i>=0;i--)if(WORLD_FIRES[i].strangerFire)WORLD_FIRES.splice(i,1);
 }
-function strangerSeen(e){return dE(e,P)<14*T && los(P.x,P.y,e.x,e.y);}
+function strangerSeen(e){return !P.flight && dE(e,P)<14*T && los(P.x,P.y,e.x,e.y);}
 function tickStrangers(){
   const state=strangerState(),day=strangerDay(),loaded=strangersLoaded;strangersLoaded=false;
   // Hints from an old ambush melt into the season: the dropped can stays only that day.
@@ -16355,7 +16457,7 @@ function deerThreat(e,dt){
   }
   // Give players time to see the whole animal, including on the short axis of a phone.
   const margin=32, radius=Math.min(215,Math.min(VW,VH)*.34/ZFIELD);
-  const visible=P.alive && Math.abs(e.x-cam.x)*ZFIELD<VW/2-margin && Math.abs(e.y-cam.y)*ZFIELD<VH/2-margin &&
+  const visible=P.alive && !P.flight && Math.abs(e.x-cam.x)*ZFIELD<VW/2-margin && Math.abs(e.y-cam.y)*ZFIELD<VH/2-margin &&
     dE(e,P)<radius && seesActor(e,P,true) && clearNPCShot(e,P,true);
   e.noticeTime=visible ? Math.min(1.5,(e.noticeTime||0)+dt) : 0;
   return e.noticeTime>=1.5 ? P : null;
@@ -19935,7 +20037,7 @@ function recordHumanFoot(e,x,y,angle,side=1){
 }
 // Track displacement for every human, including alternative animation modes and NPC patrols.
 function stepOnSnow(e,g,dx,dy,d,tele){
-  if(tele || e.jumpT>0 || e.wounded || e.sit || e.captive){
+  if(tele || e.jumpT>0 || e.flight || e.wounded || e.sit || e.captive){
     g.snowDistance=0;return;
   }
   if(d<=.001)return;
@@ -30280,7 +30382,7 @@ function winterFloor(x,y){
 // The camera never shows more of it than the strip under the HUD columns at the
 // screen edges; a floor smaller than that stays centred.
 function floorCamera(x,y,at=P){
-  const r=at.x>=district.width*T?winterFloor(at.x,at.y):null;
+  const r=at.x>=district.width*T && !at.flight?winterFloor(at.x,at.y):null;
   if(!r)return {x,y};
   const side=Math.min(160,VW*.18)/Z,top=Math.min(56,VH*.14)/Z;
   const fit=(v,a,len,view,lo,hi)=>{
@@ -30640,7 +30742,7 @@ function winterWeather(dt,runDistance=0){
   if(!fieldGuideActive())tickFieldHints();
   tickResidentScenes(dt);tickResidentRemarks(dt);tickLife(dt);tickDailyMotion(dt);tickPersonalMotion(dt);tickShoreMotion(dt);tickRoadMotion(dt);
   tickLoosePowder(dt);tickBranchSnow(dt);
-  if(P.alive)winterHeatTick(dt,r,runDistance);else coldPuffs.length=0;
+  if(P.alive && !P.flight)winterHeatTick(dt,r,runDistance);else coldPuffs.length=0;
   tickHeroPause(dt,runDistance);
   winterWildTick();tickCarcassScent();cleanExpiredCrates();tickGunrunner();tickStrangers();
   WX.wind=.36+.15*Math.sin(S.min*.041)+.09*Math.sin(S.min*.15);
