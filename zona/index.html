@@ -18322,28 +18322,26 @@ function abandonedFloor(g,r){
   g.save();g.translate(r.x*T,r.y*T);
   // Keep the toe of each drift inside the masonry and under the wall cap.
   g.beginPath();g.rect(T,T,(r.w-2)*T,(r.h-2)*T);g.clip();
+  const bays=roomWindowBays(r);
   for(const u of [2.6,8.1,14,18.65])for(const side of [0,1]){
     if(rand()<.27)continue;
-    const x=(u+(rand()-.5)*.98)*T,edge=(side?10:1)*T,sign=side?-1:1;
-    const depth=12+rand()*35,width=28+rand()*58;
-    const variant=Math.floor(rand()*4),angle=(rand()-.5)*.72;
-    const corner=variant===1,scale=variant===0 ? .80 : 1.14;
+    const nominal=(u+(rand()-.5)*.98)*T,depth=12+rand()*35,width=28+rand()*58;
+    const variant=Math.floor(rand()*4),lean=(rand()-.5)*.72;
+    if(r.drifts.some(d=>(d.v>5)===!!side && nominal>=(d.u-3.55)*T && nominal<(d.u+1.45)*T))continue;
+    const windows=bays?.[side?2:0]||[];
+    const win=windows.reduce((a,b)=>!a || Math.abs(b.u-nominal)<Math.abs(a.u-nominal)?b:a,null);
     const seed=r.n*67+Math.round(u*10)+side;
-    const row=hash2(seed,61)<.42 ? 5+Math.floor(hash2(seed,62)*4) : variant;
-    const mirror=(Math.floor(u)+r.n)%2 ? 1 : -1;
-    if(r.drifts.some(d=>(d.v>5)===!!side && x>=(d.u-3.55)*T && x<(d.u+1.45)*T))continue;
-    g.save();g.translate(x,edge);g.scale(mirror,sign);
-    if(corner || width>66){
-      // A low fan at the base extends past one end of the heavier deposit.
-      const offset=(hash2(seed,63)-.5)*width*.72;
-      apartmentSnow(g,corner?0:1,offset,depth*.60,width*.88,depth*1.12,-angle*.3,-1,.38);
+    const broken=win && (win.take===3 || win.take===4);
+    const amount=(broken?.95:.48)*(.72+rand()*.28);
+    // Stand the deposit against its own sash. The sparse tip follows the draft.
+    g.save();g.translate(win?.u??nominal,(side?r.h-1:1)*T);g.scale(1,side?-1:1);
+    if(win){
+      leeSnow(g,0,-1,width,depth*(broken?1.18:.82),0,seed,amount);
+      leeSnow(g,lean*width*.4,-1,width*.65,depth*(1.15+.09*variant),0,seed+11,amount*.78);
     }
-    apartmentSnow(g,row,0,depth*(corner ? .52 : .41),width,depth*scale,
-      angle*.45,1,.68+rand()*.28);
-    // Detached grains thin out across the exposed boards beyond the packed rim.
     for(let j=0;j<13;j++){
-      const grainX=(rand()-.5)*width,grainY=rand()*depth*.86;
-      shoreEllipse(g,grainX,grainY,.5+rand()*1.25,.48,'#cdd4d047',angle);
+      const dx=(rand()-.5)*width,dy=rand()*depth*.93,radius=.4+rand()*.9;
+      if(win)shoreEllipse(g,dx+lean*dy,dy,radius,.45,'#ccd3d027',lean);
     }
     g.restore();
   }
@@ -18909,23 +18907,6 @@ function winterRailBed(variant){
 
 // Vary the width of the packed shoulders and the lateral position of wheel ruts.
 // These paths are built once. Their coordinates continue across terrain chunks.
-// Precompute shared tread at actual crossings, including branches ending mid-segment.
-function winterJunctions(){
-  const segments=atlasRoutes.flatMap((route,id)=>route.slice(1).map(([x,y],i)=>({
-    id,x:route[i][0]*T,y:route[i][1]*T,dx:(x-route[i][0])*T,dy:(y-route[i][1])*T
-  })));
-  const result=[];
-  for(let i=0;i<segments.length;i++)for(const b of segments.slice(i+1)){
-    const a=segments[i],cross=a.dx*b.dy-a.dy*b.dx;
-    if(a.id===b.id || Math.abs(cross)<.17*Math.hypot(a.dx,a.dy)*Math.hypot(b.dx,b.dy) || !cross)continue;
-    const u=b.x-a.x,v=b.y-a.y,k=(u*b.dy-v*b.dx)/cross,m=(u*a.dy-v*a.dx)/cross;
-    if(k<-.001 || k>1.001 || m<-.001 || m>1.001)continue;
-    const x=a.x+k*a.dx,y=a.y+k*a.dy;
-    if(result.some(j=>Math.hypot(x-j.x,y-j.y)<18))continue;
-    result.push({x,y,angle:Math.atan2(a.dy,a.dx),size:32+hash2(x,y)*15});
-  }
-  return result;
-}
 function roadWidth(route,index){
   if(index<2)return index===0?108:72;
   if(route===forestTrail)return 22;
@@ -20020,6 +20001,45 @@ function footingLip(g,x,y,width,rise,angle,seed,snow){
   g.save();g.translate(x,y);g.rotate(angle);g.globalAlpha*=.58+.42*snow;
   g.drawImage(c,-width/2,-rise,width,2*rise);g.restore();
 }
+// Half of a drift against an obstruction. The far edge thins into scattered
+// grains; the relief and colour come from the same powder used on the ground.
+const leeSnowSkins=new Map();
+function leeSnow(g,x,y,width,depth,angle,seed,opacity=1){
+  if(opacity<=0)return;
+  const variant=Math.abs(Math.round(seed))%43;
+  let skin=leeSnowSkins.get(variant);
+  if(!skin){
+    const w=112,h=70;
+    skin=winterCanvas(w,h);
+    const b=skin.getContext('2d');
+    b.translate(-variant*37,-variant*19);
+    winterPaving(b,'powder',variant*37,variant*19,w,h);
+    const pix=b.getImageData(0,0,w,h),data=pix.data;
+    const lean=(hash2(variant,72)-.5)*.8;
+    for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+      const v=j/h,u=2*(i+.5)/w-1,along=u-lean*v;
+      const grain=vnoise(i+variant*71,j,6),clumps=vnoise(i+variant*33,j*.65,24);
+      const envelope=1-along*along;
+      const reach=envelope*(.47+.40*clumps)+.11*(grain-.5);
+      const layer=groundEase((reach-v)/.44)*groundEase((1-Math.abs(u))/.19);
+      const relief=layer*(.08*Math.exp(-((v-.14)**2)/.012)-.10*v);
+      const k=4*(i+j*w);
+      for(let c=0;c<3;c++)data[k+c]*=1+relief+.04*(grain-.5);
+      const back=groundEase((v+.04+.05*(grain-.5))/.13);
+      data[k+3]=255*layer*back*(.68+.32*grain);
+    }
+    b.putImageData(pix,0,0);leeSnowSkins.set(variant,skin);
+  }
+  g.save();g.translate(x,y);g.rotate(angle);g.globalAlpha*=opacity;
+  g.drawImage(skin,-width/2,0,width,depth);g.restore();
+}
+function footingSnow(g,x,y,size,seed,snow){
+  // Cover two adjacent corners at different depths and leave the bolt bed visible.
+  if(!snow)return;
+  const width=size*(1.6+.4*hash2(seed,73));
+  leeSnow(g,x-size*.18,y+size*.08,width,size*1.55,-.15,seed,.8+.2*snow);
+  leeSnow(g,x-size*.17,y-size*.19,size*1.22,size*1.08,1.52,seed+7,.7+.3*snow);
+}
 function stairFootSnow(g,x,y,width,angle,seed,snow){
   // Leave the trodden centre clear. The two stringers arrest different drifts.
   g.save();g.translate(x,y);g.rotate(angle);
@@ -20250,8 +20270,12 @@ function paintWornYardSnow(g,p){
     g.drawImage(scrape,-34,-22,27,58);g.drawImage(scrape,5,-29,30,70);
     packedSnow(g,-20,4,8,15,.41);packedSnow(g,20,1,7,18,.48);
   }else if(p.key==='slide'){
-    g.rotate(.045);g.drawImage(snow,-19,14,37,54);
-    g.drawImage(scrape,-13,-40,26,24);
+    const lip=(yardFeet.slide[2][1]-p.foot)*p.height;
+    g.globalAlpha=.85;g.translate(0,lip-4);g.rotate(-.08);
+    g.drawImage(snow,-19,-10,38,64);
+    g.drawImage(scrape,-11,-7,22,47);
+    snowDrift(g,-12,19,3.8,16,.09,18);snowDrift(g,14,27,3,11,-.13,54);
+    g.globalAlpha=.48;g.drawImage(scrape,-14,-lip-33,26,24);
   }else if(p.key==='seesaw'){
     g.rotate(-.16);
     g.drawImage(snow,-58,-11,32,24);g.drawImage(scrape,28,-16,24,32);
@@ -21473,7 +21497,7 @@ function indexSettlementSnow(){
           if(hi-lo>10){
             const shift=(hi+lo)/2;
             const bank={x:x+(ny?shift:0),y:y+(nx?shift:0),u:u+shift,width:hi-lo,rise,side,v:Math.floor(rand()*32)};
-            h.sillBanks[side].push(bank);mark({x:bank.x,y:bank.y,bank},bank.width/2+16);
+            h.sillBanks[side].push(bank);mark({x:bank.x,y:bank.y,bank},Math.max(bank.width/2+2,bank.rise*3.8+2));
           }
         }
         left+=width+5+rand()*32;
@@ -21526,7 +21550,14 @@ function paintSillBank(g,bank,wall,baseline=88){
     if(bank.side%2)g.transform(0,1,bank.side===1?1:-1,0,0,0);
     else g.scale(1,bank.side===2?1:-1);
   }
-  const span=bank.width/2,reach=wall?-bank.rise*1.83:bank.rise*1.4;
+  if(!wall){
+    // The drift broadens away from the sill. Keep its narrow crest inside
+    // the same clear interval used for doors, porches and paved surfaces.
+    leeSnow(g,0,-.8,bank.width,bank.rise*3.8,0,bank.v);
+    footingLip(g,bank.width*.02,bank.rise*.72,bank.width*.92,bank.rise*1.35,0,bank.v,1);
+    g.restore();return;
+  }
+  const span=bank.width/2,reach=-bank.rise*1.50;
   g.beginPath();g.moveTo(-span,0);
   for(let i=0;i<=Math.ceil(bank.width);i++){
     const u=i/Math.ceil(bank.width)*2-1;
@@ -21537,9 +21568,9 @@ function paintSillBank(g,bank,wall,baseline=88){
   winterPaving(g,'powder',-span,top,bank.width,height);
   const shade=g.createLinearGradient(0,0,0,reach);
   // The sheltered toe receives very little skylight. Keep a little light on the crest.
-  shade.addColorStop(0,wall?'#3f4b54aa':'#59636d36');
-  shade.addColorStop(.42,wall?'#56636d89':'#909ba519');
-  shade.addColorStop(1,wall?'#83909c52':'#c7d0cf08');
+  shade.addColorStop(0,'#616e786b');
+  shade.addColorStop(.42,'#79858e68');
+  shade.addColorStop(1,'#a5afb347');
   g.fillStyle=shade;g.fillRect(-span,top,bank.width,height);
   g.restore();
 }
@@ -22512,11 +22543,11 @@ function shelterGround(g,p){
   const soil=p.workBed??=workingSurface(p);
   g.drawImage(soil,-soil.width/2,-soil.height*.46);
   // Dry, darker snow beneath the roof, widening at the side people work from.
-  packedSnow(g,0,-5,w*.65,wood?19:31,.60);
-  packedSnow(g,-w*.16,9,w*.57,wood?13:24,.30);
+  packedSnow(g,0,-5,w*(wood?.51:.65),wood?9:31,wood?.74:.60);
+  packedSnow(g,-w*.16,wood?1:9,w*.57,wood?5:24,wood?.47:.30);
   const rand=mulberry32(Math.round(p.x+p.y));
   for(let i=0;i<(wood?39:21);i++){
-    const x=(rand()-.52)*w*1.15,y=rand()*(wood?19:24)-2;
+    const x=(rand()-.52)*w*1.15,y=rand()*(wood?11:24)-2;
     if(wood){
       const len=1+rand()*3.8;
       beam(g,x,y,x+len,y+(rand()-.5)*3,1+rand(),i%4?'#6f614e9c':'#ad997ca3');
@@ -23082,21 +23113,40 @@ function stationPlatformSurface(){
   const p=platform,w=p.w,h=p.h+4,c=winterCanvas(w,h),g=c.getContext('2d');
   g.fillStyle='#55554c';g.fillRect(0,0,w,h);
   winterPaving(g,'slab',0,3,w,p.h);
-  for(let x=0;x<w;x+=T){
-    beam(g,x,3,x,h,1,'#64645a');beam(g,x,7,x+27,7,2,'#d2c8aa');
-  }
+  // Cast slab bays span the full depth. Their joints also interrupt the paint.
+  const bayWidth=w/Math.round(w/(3.2*T));
   const outletX=stationGenerator.x+stationGenerator.w-p.x,outletY=stationGenerator.y+stationGenerator.h*.5-p.y+3;
   g.beginPath();g.moveTo(outletX-3,outletY);g.bezierCurveTo(outletX+10,outletY+1,outletX+10,h-5,outletX+14,h);
   g.strokeStyle='#393a34';g.lineWidth=1.5;g.stroke();
-  const pixels=g.getImageData(0,0,w,h);
+  const pixels=g.getImageData(0,0,w,h),data=pixels.data;
+  const pigment=[203,195,169];
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
     const wx=p.x+x,wy=p.y-3+y;
     const bank=vnoise(wx,wy,37),grain=vnoise(wx+47,wy-23,5);
+    const k=4*(y*w+x);
+    const seamDistance=Math.abs(x-Math.round(x/bayWidth)*bayWidth+(bank-.5)*1.6);
+    const seam=groundEase(1-seamDistance/1.35);
+    const shade=1-seam*(.10+.17*grain);
+    for(let i=0;i<3;i++)data[k+i]*=shade;
+    // The old lime-coloured paint is still caught in the pores of the slab.
+    // Keep a straight safety margin, with uneven loss of pigment along its length.
+    const inset=11+.75*(vnoise(wx,p.y,51)-.5);
+    const paintEdge=1-Math.abs(y-inset+(grain-.5)*1.3)/1.95;
+    if(paintEdge>0){
+      const fleck=hash2(wx,wy),wear=vnoise(wx,wy,22)*.45+grain*.38+fleck*.17;
+      const paint=groundEase(paintEdge*1.9)*groundEase((wear-.29)/.42)*(1-seam)*.83;
+      const grit=(data[k]-125)*.45;
+      for(let i=0;i<3;i++)data[k+i]+=paint*(pigment[i]+grit-data[k+i]);
+    }
     const end=Math.min(x,w-1-x)-(5+31*bank+10*grain);
-    const side=Math.min(y,h-1-y)-(bank*bank*19+grain*5-3);
+    // Long bare stretches separate wind tongues of unequal reach on each edge.
+    const edgeY=y<h*.5?p.y:p.y+h;
+    const exposure=vnoise(wx+wy*.29,edgeY+319,181);
+    const tongue=groundEase((vnoise(wx+y*.88,edgeY-91,59)+exposure*.69-.66)/.66);
+    const side=Math.min(y,h-1-y)-(tongue*(13+25*exposure)+grain*3-5);
     const fringe=(vnoise(wx,wy,13)-.5)*8+4*(hash2(wx,wy)-.5);
     const coverage=groundEase((Math.min(end,side)+fringe+4)/13);
-    pixels.data[4*(y*w+x)+3]=255*coverage;
+    data[k+3]=255*coverage;
   }
   g.putImageData(pixels,0,0);return c;
 }
@@ -23869,7 +23919,7 @@ function paintGarrisonTower(g,mapView){
   }
   for(const a of [-29,29])for(const b of [-28,28]){
     deck(a-5,b-5,0,10,10,district.images.stovePlate);
-    footingLip(g,a-1,b+4.6,13,5.5,-.09,a*3+b+411,supportSnow(x+a,y+b));
+    footingSnow(g,a,b,10,a*3+b+411,supportSnow(x+a,y+b));
     steel([a,b,0],[a,b,rise+43],4);
     steel([a,b,3],[-a,b,rise-3],2);steel([a,b,3],[a,-b,rise-3],2);
   }
@@ -23881,7 +23931,7 @@ function paintGarrisonTower(g,mapView){
     // Outside column and knee brace support the turn, inside beam ties it to the frame.
     const outerX=u+Math.sign(u)*10,outerY=v+Math.sign(v)*10;
     deck(outerX-4,outerY-4,0,8,8,district.images.stovePlate);
-    footingLip(g,outerX-1,outerY+3.7,10,4.6,-.14,outerX+outerY*3+77,supportSnow(x+outerX,y+outerY));
+    footingSnow(g,outerX,outerY,8,outerX+outerY*3+77,supportSnow(x+outerX,y+outerY));
     steel([outerX,outerY,0],[outerX,outerY,z-2],3.8);
     steel([outerX,outerY,z-16],[u-Math.sign(u)*9,outerY,z-3],2.5);
     const anchorX=Math.sign(u)*29,anchorY=Math.sign(v)*28;
@@ -24047,26 +24097,35 @@ function marshDepth(x,y){
   if(!shore)return 0;
   return shore*clamp(.28+vnoise(u,v,7)*.58+grain*.28,.16,1);
 }
-// The depth mask is sampled only when baking a terrain chunk. The one-sample
-// apron makes bilinear filtering continuous between neighbouring chunks.
+// Sample the shoreline in world space with a shared apron between chunks.
 function paintThaw(g,l,t,size){
-  const spacing=8,n=Math.ceil(size/spacing)+2;
+  const spacing=4,n=Math.ceil(size/spacing)+2;
   const mask=winterCanvas(n,n),m=mask.getContext('2d'),pixels=m.createImageData(n,n);
+  const shore=m.createImageData(n,n);
   let present=false;
   for(let j=0;j<n;j++)for(let i=0;i<n;i++){
-    const d=marshDepth(l+(i-.5)*spacing,t+(j-.5)*spacing);
+    const x=l+(i-.5)*spacing,y=t+(j-.5)*spacing,d=marshDepth(x,y);
     if(!d)continue;
-    present=true;pixels.data[(j*n+i)*4+3]=Math.round(249*Math.pow(d,.59));
+    present=true;
+    const grain=vnoise(x,y,7),crust=vnoise(x+y*.28,y,30);
+    const water=groundEase((d-.11+(grain-.5)*.11+(.5-crust)*.14)/.23);
+    const slush=groundEase(d/.12)*(1-water);
+    const k=4*(j*n+i);
+    pixels.data[k+3]=255*Math.max(.26*slush,water*(.72+.24*groundEase(d/.7)));
+    shore.data[k+3]=220*slush*(.38+.58*crust);
   }
   if(!present)return;
-  m.putImageData(pixels,0,0);
   const c=winterCanvas(size,size),q=c.getContext('2d');
   const material=q.createPattern(district.images.marshWater,'repeat');
   material.setTransform(new DOMMatrix().translate(-l,-t).rotate(-13).scale(.68));
-  q.fillStyle=material;q.fillRect(0,0,size,size);
-  q.globalCompositeOperation='destination-in';
-  q.drawImage(mask,-spacing,-spacing,n*spacing,n*spacing);
-  g.drawImage(c,l,t);
+  for(const [fill,alpha] of [[material,pixels],[district.surface.pack,shore]]){
+    q.globalCompositeOperation='source-over';q.clearRect(0,0,size,size);
+    q.save();
+    if(alpha===shore)q.translate(-l,-t);
+    q.fillStyle=fill;q.fillRect(alpha===shore?l:0,alpha===shore?t:0,size,size);q.restore();
+    m.putImageData(alpha,0,0);q.globalCompositeOperation='destination-in';
+    q.drawImage(mask,-spacing,-spacing,n*spacing,n*spacing);g.drawImage(c,l,t);
+  }
 }
 // Shoreline belts have openings at the channel and occasional sheltered islands.
 function reedDensity(x,y){
@@ -24268,7 +24327,7 @@ function pipePier(g,x,y,mapView){
   }
   artFill(g,'floor_concrete',sx-6,sy-5.4,12,10.8);
   const variation=hash2(Math.round(x),Math.round(y));
-  footingLip(g,variation*4-2,5.1,12+4*variation,4.2+variation*2,-.12,variation*97,supportSnow(x,y+5));
+  footingSnow(g,0,0,11,variation*97,supportSnow(x,y+5));
   g.restore();
 }
 function pumpYardGround(g){
@@ -24276,7 +24335,7 @@ function pumpYardGround(g){
   for(const [dx,dy] of towerFeet){
     propContactShadow(g,x+dx-5.5,y+dy-5.5,11,11);
     artFill(g,'wall_concrete',x+dx-5.5,y+dy-5.5,11,11);
-    footingLip(g,x+dx-1,y+dy+5.1,13,4.9,-.12,21+dx+dy,supportSnow(x+dx,y+dy));
+    footingSnow(g,x+dx,y+dy,11,21+dx+dy,supportSnow(x+dx,y+dy));
   }
   snowDrift(g,pumpRoom.x*T+34,(pumpRoom.y+pumpRoom.h)*T,36,9,-.21,614);
 }
@@ -24456,7 +24515,7 @@ function paintLookout(g,mapView,front=false){
   if(!front){
     for(const yy of [-h,h])for(const xx of [-h,h]){
       rail(xx,yy,xx*.96,yy*.96,0,height,8.6);
-      supportDrift(g,supportSnow(t.x+xx,t.y+yy),xx-1,yy+2,7,2,-.14,Math.round(xx+yy+151));
+      footingSnow(g,xx,yy,8,xx+yy+151,supportSnow(t.x+xx,t.y+yy));
     }
     for(const xx of [-h,h]){
       rail(xx,h,xx*.96,-h*.96,5,height-6,4);
@@ -25446,28 +25505,33 @@ function freezeHull(p,image){
   g.globalCompositeOperation='destination-out';g.fill(cut);
   g.strokeStyle='#0009';g.lineWidth=2;g.stroke(cut);
   // Ice haze climbs a little above the snow line, leaving the high gunwale exposed.
-  g.globalCompositeOperation='source-atop';g.strokeStyle='#d2e0e589';g.lineWidth=6;g.stroke(cut);
-  g.strokeStyle='#b7cbd747';g.lineWidth=13;g.stroke(cut);p.exposed=c;
+  g.globalCompositeOperation='source-atop';
+  for(let i=1;i<line.length;i++){
+    const [x,y]=line[i],frost=vnoise(x+p.x,y+p.y,26);
+    if(frost<.42)continue;
+    g.globalAlpha=(frost-.42)*.75;
+    g.fillStyle='#bdcbd0';g.fillRect(x-1,y-2,2,3);
+  }
+  g.globalAlpha=1;p.exposed=c;
   p.iceLine=line.filter((_,i)=>i%3===0).map(([x,y])=>[(x/c.width-.5)*p.width,(y/c.height-p.foot)*p.height]);
+}
+// The same pockets cross the cut edge and continue onto the lake surface.
+function drawHullDrifts(g,p,front){
+  const pts=p.iceLine;
+  for(const [i,u] of [.18,.52,.79].entries()){
+    const seed=Math.floor(p.x)+i*37;
+    const at=clamp(Math.round((u+.13*(hash2(seed,19)-.5))*(pts.length-1)),1,pts.length-2);
+    const [x,y]=pts[at],next=pts[at+1],prev=pts[at-1];
+    const angle=Math.atan2(next[1]-prev[1],next[0]-prev[0]);
+    const width=p.width*(.30+.24*hash2(seed,81));
+    if(front)footingLip(g,x,y+.2,width,4+4*hash2(seed,41),angle,seed,1);
+    else leeSnow(g,x,y-.8,width*1.35,12+11*hash2(seed,15),angle,seed,.88);
+  }
 }
 function paintFrozenBerth(g,p){
   g.save();g.translate(p.x,p.y);g.rotate(p.angle);g.scale(p.flip,1);
-  const pts=p.iceLine,drift=new Path2D();
-  for(const [x,y] of pts)drift.lineTo(x,y-1.6);
-  for(let i=pts.length-1;i>=0;i--){
-    const [x,y]=pts[i],u=i/(pts.length-1);
-    drift.lineTo(x+2*Math.sin(u*4),y+1+Math.sin(Math.PI*u)*(8+4*Math.sin(8*u+p.y)));
-  }
-  drift.closePath();
-  g.save();g.clip(drift);
-  g.globalAlpha=.75;g.fillStyle=g.createPattern(district.snow,'repeat');g.fillRect(-p.width,-p.height,2*p.width,p.height*2);
-  const edge=new Path2D();for(const [x,y] of pts)edge.lineTo(x,y);
-  g.strokeStyle='#f1f4ee99';g.lineWidth=3.1;g.stroke(edge);g.restore();
-  const rand=mulberry32(Math.floor(p.x));
-  for(let i=0;i<16;i++){
-    const [x,y]=pts[Math.floor(rand()*pts.length)],size=1+rand()*3;
-    shoreEllipse(g,x+rand()*4,y+4+rand()*7,size,size*.42,'#e0e6e07c',rand()*.7);
-  }
+  const pts=p.iceLine,rand=mulberry32(Math.floor(p.x));
+  drawHullDrifts(g,p,false);
   // A few hairline fractures issue from the hull into the surrounding ice.
   for(const i of [1,pts.length-3]){
     const [x,y]=pts[i],dir=Math.sign(x),len=12+rand()*10;
@@ -25543,13 +25607,19 @@ function drawAtlasProp(g,p,mapView=false){
     g.drawImage(powderSkin(surface),-p.width/2,-p.foot*h,p.width,h);g.restore();
   }
   if(!mapView && p.key!=='roastspit')drawFreshSkin(g,surface,-p.width/2,-p.foot*h,p.width,h);
+  if(p.burial)drawHullDrifts(g,p,true);
   g.restore();
   if(p.key==='netrack' || p.key==='wood'){
     // Foreground crust stays at ground level when the roof shifts with the camera.
     g.save();g.globalAlpha*=supportSnow(p.x,p.y);
     snowDrift(g,p.x-p.width*.43-1,p.y+1.5,6,2,-.13,33);
     snowDrift(g,p.x+p.width*.43+2,p.y+1,8,2,-.26,13);
-    if(p.key==='wood')snowDrift(g,p.x+p.width*.13,p.y+.8,13,3,-.08,36);
+    if(p.key==='wood'){
+      const seed=Math.round(p.x/T+p.y/T);
+      leeSnow(g,p.x-p.width*.17,p.y-4.1,p.width*.72,14,-.03,seed);
+      footingLip(g,p.x-p.width*.19,p.y-2.8,p.width*.63,8,-.028,seed,1);
+      leeSnow(g,p.x+p.width*.33,p.y-2.4,p.width*.34,8,.06,seed+3);
+    }
     g.restore();
   }
 }
@@ -25787,7 +25857,7 @@ function visibleAtlasTrees(){
 }
 function prepareAtlasArt(){
   district.surface=surfacePatterns();
-  indexPackedGround();district.junctions=winterJunctions();
+  indexPackedGround();
   indexSettlementSnow();
   // The compound lane and the highway share a surveyed point between the gateposts.
   district.roadBeds=atlasRoutes.flatMap((route,i)=>route===baseLanes[0]?[]:[winterRoadBed(route,i)]);
@@ -25807,23 +25877,20 @@ function prepareAtlasArt(){
 }
 function drawAtlasRoutes(g,l,t,r,b){
   g.save();g.fillStyle=g.strokeStyle=district.surface.pack;g.lineJoin=g.lineCap='round';
-  for(const j of district.junctions){
-    if(j.x<l-80 || j.x>r+80 || j.y<t-80 || j.y>b+80)continue;
-    for(const [scale,alpha] of [[1.23,.09],[1.10,.16],[.94,.25]]){
-      const edge=new Path2D();
-      for(let i=0;i<48;i++){
-        const a=i*Math.PI/24,d=j.size*scale*(1+.13*Math.sin(3*a+j.x)+.09*Math.cos(5*a+j.y));
-        const u=Math.cos(a)*d*1.42,v=Math.sin(a)*d;
-        edge.lineTo(j.x+u*Math.cos(j.angle)-v*Math.sin(j.angle),j.y+u*Math.sin(j.angle)+v*Math.cos(j.angle));
-      }
-      g.globalAlpha=alpha;g.fill(edge);
+  const beds=district.roadBeds.filter(bed=>bed.r>=l && bed.l<=r && bed.b>=t && bed.t<=b);
+  // Fill the union once at each depth. Crossing paths share the same packed
+  // surface, even where an end lies halfway along another path.
+  const strengths=[...new Set(beds.map(bed=>bed.footpath||1))].sort((a,b)=>a-b);
+  for(const [i,alpha] of [.10,.15,.19,.23].entries()){
+    let previous=0;
+    for(const strength of strengths){
+      const combined=new Path2D();
+      for(const bed of beds)if((bed.footpath||1)>=strength)combined.addPath(bed.bands[i]);
+      g.globalAlpha=(strength-previous)*alpha/(1-previous*alpha);
+      g.fill(combined);previous=strength;
     }
   }
-  for(const bed of district.roadBeds){
-    if(bed.r<l || bed.l>r || bed.b<t || bed.t>b)continue;
-    for(const [i,band] of bed.bands.entries()){
-      g.globalAlpha=[.10,.15,.19,.23][i]*(bed.footpath || 1);g.fill(band);
-    }
+  for(const bed of beds){
     for(const rut of bed.tracks){
       for(const [width,opacity] of [[11,.17],[6,.41]]){
         g.lineWidth=width;g.globalAlpha=opacity;g.stroke(rut);
@@ -26417,7 +26484,8 @@ function paintLakeSurface(g,l,t,r,b,sun=null){
     }
     // Пробка нового льда чуть ниже наста: тёмная кромка, внутри серый лёд под порошей.
     const f=g.createRadialGradient(h.x-.6,h.y-.8,0,h.x,h.y,h.r);
-    f.addColorStop(0,h.age<.5?'#8495a0':'#a3b2b9');f.addColorStop(.75,'#748893');f.addColorStop(1,'rgba(70,86,98,.7)');
+    f.addColorStop(0,h.age<.5?'#91a1ac':'#abb9c2');
+    f.addColorStop(.62,'rgba(128,148,160,.83)');f.addColorStop(1,'rgba(110,131,144,.29)');
     // Край пробки неровный: бур рвёт лёд, потом лунку не раз расчищали пешнёй.
     const rim=[];
     for(let k=0;k<12;k++){const a=k/12*Math.PI*2,q=h.r*(.88+.2*rand());rim.push([h.x+Math.cos(a)*q,h.y+Math.sin(a)*q*.84]);}
@@ -26427,10 +26495,9 @@ function paintLakeSurface(g,l,t,r,b,sun=null){
       if(!k)g.moveTo((x+u)/2,(y+v)/2);else g.quadraticCurveTo(x,y,(x+u)/2,(y+v)/2);
     }
     g.closePath();g.fill();
-    g.strokeStyle='rgba(232,238,241,.45)';g.lineWidth=.6;
-    g.beginPath();g.ellipse(h.x,h.y+.3,h.r+.2,h.r*.84+.2,0,.2,Math.PI-.2);g.stroke();
-    g.fillStyle='rgba(232,239,242,'+(.18+.45*h.age)+')';
-    g.beginPath();g.ellipse(h.x+.6,h.y+.4,h.r*.72*h.age,h.r*.5*h.age,.3,0,Math.PI*2);g.fill();
+    // Blown grains bridge the rim and the plug from one side as it freezes over.
+    g.translate(h.x,h.y);g.rotate(side);
+    leeSnow(g,0,-h.r*(.64+.25*h.age),h.r*(2.5+h.age),h.r*(1.9+1.6*h.age),.08,h.seed,.80);
     g.restore();
   }
   // Под камышом наметён снег, на солнце от пучков ложится тень. Стебли стоят в мире.
